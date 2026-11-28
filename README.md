@@ -202,6 +202,17 @@ Results after 2000 generations (selection run vs control run):
   * beats the phase 7 final 25 of 32 (78%);
   * still slightly behind the phase 6b final: 14 of 32 (44%), up from 7 of 32 for phase 7.
 * Report: [`runs/report/PHASE7B.md`](runs/report/PHASE7B.md).
+
+### Phase 7c: phase 7b continued to 140 h (branch `claude/phase7c-chinese-big-140h`)
+* Phase 7b resumed from 100 h for 40 more hours: 2,612 iterations and 167.2k games in total.
+* **Changes:**
+  * GAE λ 0.99 from 106 h;
+  * from 125 h, three old versions (the phase 7 final, hour 80, the phase 7b final) stay in the opponent set for good: `--anchors … --p-anchor 0.15`.
+* **Result:**
+  * about even with the phase 7b final: 17 of 32 (53%);
+  * beats the phase 7 final 20 of 32 (62%);
+  * well behind the phase 6b final: 3 of 32.
+* Report: [`runs/report/PHASE7C.md`](runs/report/PHASE7C.md).
 * Watch and play games with the network's output (move probabilities or logits) next to the board: `notebooks/games_policy_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_policy_colab.ipynb)
 * Watch and play games (PPO, evolved players, random, you): `notebooks/games_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_colab.ipynb)
 * Play against them by clicking on the board: `notebooks/games_click_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_click_colab.ipynb)
