@@ -24,7 +24,7 @@ import json
 import multiprocessing as mp
 import os
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import numpy as np
 import torch
@@ -289,12 +289,16 @@ def main(argv=None):
     ap.add_argument("--rules", choices=["forced", "chinese"], default="forced",
                     help="forced: phases 1-5 (pass only when nothing else is legal, never fill own eye); "
                          "chinese: phase 6 (pass any time, two passes end, area scoring, komi 7.5)")
+    ap.add_argument("--ban-eye-fill", action="store_true",
+                    help="with --rules chinese: never fill your own single-point eye (phase 9 from 244.5 h)")
     a = ap.parse_args(argv)
 
     os.makedirs(a.out, exist_ok=True)
     net_cfg = NetConfig(board_size=19, arch="resnet", channels=a.channels, blocks=a.blocks,
                         extra_planes=2 if a.rules == "chinese" else 0)
     gc = (CHINESE if a.rules == "chinese" else GameConfig(board_size=19)).resolved()
+    if a.ban_eye_fill:
+        gc = replace(gc, forbid_own_eye_fill=True)
     rng = np.random.default_rng(a.seed)
     torch.manual_seed(a.seed)
     model = PPONet(net_cfg)
