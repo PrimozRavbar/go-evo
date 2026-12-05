@@ -30,9 +30,9 @@ class GameConfig:
 
 
 # Phase 6: normal computer-Go Chinese rules. Pass any time, two passes in a row end the game,
-# area scoring (stones + surrounded empty points), komi 7.5, filling your own eye allowed.
+# area scoring (stones + surrounded empty points), komi 7.5, filling your own single-point eye banned.
 # Simple ko only (no superko); the move cap ends any repeating cycle.
-CHINESE = GameConfig(board_size=19, komi=7.5, pass_rule="free", forbid_own_eye_fill=False)
+CHINESE = GameConfig(board_size=19, komi=7.5, pass_rule="free", forbid_own_eye_fill=True)
 
 
 @dataclass

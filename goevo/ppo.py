@@ -288,7 +288,7 @@ def main(argv=None):
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--rules", choices=["forced", "chinese"], default="forced",
                     help="forced: phases 1-5 (pass only when nothing else is legal, never fill own eye); "
-                         "chinese: phase 6 (pass any time, two passes end, area scoring, komi 7.5)")
+                         "chinese: phase 6+ (pass any time, two passes end, area scoring, komi 7.5; own-eye fill banned from phase 10)")
     a = ap.parse_args(argv)
 
     os.makedirs(a.out, exist_ok=True)

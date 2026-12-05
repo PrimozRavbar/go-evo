@@ -14,7 +14,7 @@ Display modes:
   distribution; play may use another temperature). Colour scale 0 .. the top probability.
 * ``log prob``: log10 of the same probabilities, fixed scale -4 .. 0.
 * ``logit``: the raw last-layer output for every point, legal or not, scale min .. max.
-Points that are empty but not allowed (ko, suicide, own eye under phase 1-5 rules) get a grey x.
+Points that are empty but not allowed (ko, suicide, own eye) get a grey x.
 """
 from __future__ import annotations
 
