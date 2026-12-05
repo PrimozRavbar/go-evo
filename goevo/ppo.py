@@ -314,6 +314,12 @@ def main(argv=None):
         with open(f"{a.out}/history.jsonl", "w") as f:
             f.writelines(json.dumps(h) + "\n" for h in hist)
         print(f"resumed at iteration {it}, {elapsed / 3600:.2f} h used, lr {a.lr}", flush=True)
+        # record the rules and arguments this segment actually runs with (rules come from the code, not state.pt)
+        cfg_path = f"{a.out}/config.json"
+        cfg = json.load(open(cfg_path)) if os.path.exists(cfg_path) else {"net": asdict(net_cfg)}
+        cfg["game"] = asdict(gc)
+        cfg.setdefault("resumes", []).append({"it": it, "hours": elapsed / 3600, "args": vars(a), "game": asdict(gc)})
+        json.dump(cfg, open(cfg_path, "w"), indent=1)
     else:
         model.set_genome(random_genome(net_cfg, rng))  # same init distribution as evolution
         opt = torch.optim.Adam(model.parameters(), lr=a.lr)
