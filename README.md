@@ -223,6 +223,14 @@ Results after 2000 generations (selection run vs control run):
   * against the phase 7c final: 17 of 32 (53%);
   * against the phase 7 final: 18 of 32 (56%).
 * Report: [`runs/report/PHASE8.md`](runs/report/PHASE8.md).
+
+### Phase 9: phase 8 continued to 280 h, own-eye filling banned from 244.9 h (branch `claude/phase9-from8-lr`)
+* Phase 8 resumed from 140 h for 140 more hours: 5,376 iterations and 344.1k games in total.
+* **Settings:** as phase 8, but lr 1e-4 for 140–148 h, then 5e-5. From 244.9 h a player may not fill its own single-point eye (`--ban-eye-fill`); games got shorter (about 650 → 430 moves).
+* **Result** (final evaluation, ban for both sides):
+  * against the phase 6b final: 26 of 32 (81%), the first clear win over 6b;
+  * against the phase 7, 7b, 7c and 8 finals: 27, 29, 26 and 30 of 32.
+* Report: [`runs/report/PHASE9.md`](runs/report/PHASE9.md).
 * Watch and play games with the network's output (move probabilities or logits) next to the board: `notebooks/games_policy_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_policy_colab.ipynb)
 * Watch and play games (PPO, evolved players, random, you): `notebooks/games_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_colab.ipynb)
 * Play against them by clicking on the board: `notebooks/games_click_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_click_colab.ipynb)
