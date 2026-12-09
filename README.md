@@ -231,6 +231,14 @@ Results after 2000 generations (selection run vs control run):
   * against the phase 6b final: 26 of 32 (81%), the first clear win over 6b;
   * against the phase 7, 7b, 7c and 8 finals: 27, 29, 26 and 30 of 32.
 * Report: [`runs/report/PHASE9.md`](runs/report/PHASE9.md).
+
+### Phase 11: phase 9 continued to 306 h (branch `claude/phase11-from9`)
+* Phase 9 resumed from its full training state at 280 h for 26 more hours: 6,009 iterations and 384.6k games in total.
+* **Settings:** as at the end of phase 9 (lr 5e-5, own-eye filling banned, same anchors).
+* **Result** (final evaluation, ban for both sides):
+  * against the phase 9 final: 17 of 32 (53%), no clear gain;
+  * against the phase 6b, 7, 8 and 7c finals: 20, 24, 27 and 22 of 32, each a little below phase 9's score.
+* Report: [`runs/report/PHASE11.md`](runs/report/PHASE11.md).
 * Watch and play games with the network's output (move probabilities or logits) next to the board: `notebooks/games_policy_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_policy_colab.ipynb)
 * Watch and play games (PPO, evolved players, random, you): `notebooks/games_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_colab.ipynb)
 * Play against them by clicking on the board: `notebooks/games_click_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_click_colab.ipynb)
