@@ -240,7 +240,7 @@ Results after 2000 generations (selection run vs control run):
 * A small predictor learns the network's features of the next position from the current features and the move (JEPA-style, `goevo/jepa.py`). It adds a loss to PPO; P9's network is unchanged.
 * First step: train the predictor alone, several moves in a row, with P9 frozen: `python -m goevo.worldmodel`.
 * Together with PPO, off by default: `--jepa-coef 0.1` turns it on, `--init runs/p9_s0/full.pt` starts from P9.
-* Implemented, not trained yet. Architecture, loss, training and evaluation: [`runs/report/PHASE12.md`](runs/report/PHASE12.md).
+* The world model alone was trained for 2 h: stable over 8 imagined moves, but P9 picks the same move on only about 40% of the imagined positions. Joint training has not been run. Architecture, loss, training and evaluation: [`runs/report/PHASE12.md`](runs/report/PHASE12.md).
 
 Details: [`runs/report/REPORT.md`](runs/report/REPORT.md). Notebook: `notebooks/phase2_colab.ipynb`.
 

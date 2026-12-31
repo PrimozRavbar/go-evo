@@ -1,0 +1,24 @@
+{
+ "args": {
+  "out": "work/p12_wm_s0",
+  "net": "runs/p9_s0/full.pt",
+  "hours": 2.0,
+  "max_iters": 0,
+  "workers": 4,
+  "seed": 0,
+  "unroll": 4,
+  "blocks": 2,
+  "lr": 0.001,
+  "batch": 128,
+  "steps": 50,
+  "games": 16,
+  "buffer": 256,
+  "max_grad": 1.0,
+  "max_moves": null,
+  "eval_every": 10,
+  "eval_games": 16,
+  "eval_seqs": 512,
+  "eval_unroll": 8,
+  "resume": true
+ }
+}

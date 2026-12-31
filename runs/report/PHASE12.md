@@ -1,6 +1,6 @@
 # Phase 12: latent next-state prediction (JEPA-style) on top of P9
 
-Status: **implemented, not trained yet.** No results here.
+Status: A trained for 2 h (results below); B implemented, not trained.
 
 There are two ways to train the predictor:
 * **A. World model alone, P9 frozen, several moves in a row** (`goevo/worldmodel.py`). This comes first.
@@ -29,6 +29,24 @@ Every `--eval-every` iterations it is tested on held-out games for 1 to 8 imagin
 | `value_diff` | difference in P9's value; must be well below `value_spread` (always guessing the mean) |
 
 For latent thinking, `top1`, `policy_kl` and `value_diff` matter most: they show whether P9's heads can be trusted on imagined positions.
+
+### Results: `runs/p12_wm_s0` (2 h, 222 iterations, defaults)
+Last evaluation (iteration 220, 512 stretches from 16 held-out games):
+
+| Imagined moves | 1 | 2 | 4 | 8 |
+|---|---|---|---|---|
+| `error` | 0.09 | 0.07 | 0.09 | 0.11 |
+| `error_wrong` | 0.11 | 0.09 | 0.11 | 0.13 |
+| `error_capture` | 0.12 | 0.08 | 0.12 | 0.12 |
+| `top1` | 0.38 | 0.44 | 0.38 | 0.39 |
+| `policy_kl` | 1.37 | 1.00 | 1.23 | 1.57 |
+| `value_diff` | 0.07 | 0.06 | 0.07 | 0.09 |
+| `value_spread` | 0.42 | 0.40 | 0.41 | 0.42 |
+
+* The rollout is stable: the error grows little up to 8 moves, with 4 in training.
+* The predictor uses the move, but the effect on the total error is small.
+* P9 picks the same top move on only about 40% of the imagined positions, so they are not yet good enough for choosing moves.
+* The error has been nearly flat since about iteration 120.
 
 ## Architecture
 P9 is unchanged: 13 input planes, conv stem, 6 residual blocks, norm + tanh, giving features `z` of shape 32 × 19 × 19. The policy (1×1 conv, pass logit from the mean) and value heads both read `z`.
