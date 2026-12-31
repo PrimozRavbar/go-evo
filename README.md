@@ -236,6 +236,11 @@ Results after 2000 generations (selection run vs control run):
 * Play against them by clicking on the board: `notebooks/games_click_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_click_colab.ipynb)
 * Train PPO yourself, every step written out in the notebook: `notebooks/ppo_training_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/ppo_training_colab.ipynb)
 
+### Phase 12: latent next-state prediction on top of P9 (branch `claude/phase12-jepa-from9`)
+* A small predictor learns the network's features of the next position from the current features and the move (JEPA-style, `goevo/jepa.py`). It adds a loss to PPO; P9's network is unchanged.
+* Off by default: `--jepa-coef 0.1` turns it on, `--init runs/p9_s0/full.pt` starts from P9.
+* Implemented, not trained yet. Architecture, loss, training and evaluation: [`runs/report/PHASE12.md`](runs/report/PHASE12.md).
+
 Details: [`runs/report/REPORT.md`](runs/report/REPORT.md). Notebook: `notebooks/phase2_colab.ipynb`.
 
 **Checkpoints and repo size:** `*.pt` files are git-ignored. Only each run's final parents checkpoint is committed (force-added).

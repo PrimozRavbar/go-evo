@@ -16,6 +16,8 @@ The budget is wall-clock training time (``--hours``), resumable via ``state.pt``
 
     python -m goevo.ppo --out work/p5_s0 --hours 8
     python -m goevo.ppo --out work/p5_s0 --hours 8 --resume
+
+``--jepa-coef`` > 0 adds a latent next-state prediction loss (phase 12, ``goevo.jepa``); off by default.
 """
 from __future__ import annotations
 
@@ -32,6 +34,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .engine import make_game
+from .jepa import JEPA
 from .match import CHINESE, GameConfig, own_eye_mask
 from .parallel import _play
 from .player import NetConfig, ResNet, encode_planes, load_population, random_genome, save_population
@@ -54,16 +57,22 @@ class PPONet(nn.Module):
         nn.init.normal_(self.v2.weight, 0.0, 0.1 / np.sqrt(VH))
         nn.init.zeros_(self.v2.bias)
 
-    def forward(self, x):
+    def encode(self, x):
+        """Final (B, C, N, N) features, shared by the policy and value heads."""
         r = self.pi
         h = r.stem(x)
         for b in r.blocks:
             h = b(h)
-        h = r.act(r.norm(h))
+        return r.act(r.norm(h))
+
+    def heads(self, h):
         g = h.mean((2, 3))
-        logits = torch.cat([r.point(h).flatten(1), r.pass_(g)], 1)
+        logits = torch.cat([self.pi.point(h).flatten(1), self.pi.pass_(g)], 1)
         v = torch.tanh(self.v2(torch.tanh(self.v1(g)))).squeeze(1)
         return logits, v
+
+    def forward(self, x):
+        return self.heads(self.encode(x))
 
     def genome(self) -> np.ndarray:
         return nn.utils.parameters_to_vector(self.pi.parameters()).detach().numpy().astype(np.float32)
@@ -146,8 +155,12 @@ def _rollout(job):
     """One game. Returns the learner-side trajectories (one, or two when opponent is self).
 
     With ``sym``, every move is decided on a randomly rotated / mirrored board and stored
-    in that orientation (exact PPO data, all 8 orientations seen in training)."""
-    pol, vh, opp, lcol, seed, net_cfg, gc, sym = job
+    in that orientation (exact PPO data, all 8 orientations seen in training).
+
+    With ``successors``, each learner move also gets the planes of the position right after it:
+    seen by the opponent (who is to move), in the orientation of the move itself. The last move
+    of a game has no successor (``next_valid`` False)."""
+    pol, vh, opp, lcol, seed, net_cfg, gc, sym, successors = job
     rng = np.random.default_rng(seed)
     me = PPONet(net_cfg).eval()
     me.set_genome(pol)
@@ -158,6 +171,8 @@ def _rollout(job):
         other.set_genome(opp)
     game = make_game(gc.board_size, gc.komi, gc.backend)
     traj = {1: [], -1: []}
+    succ = {1: [], -1: []}
+    last = None  # (colour, orientation) of the previous move if it was a learner move
     with torch.no_grad():
         while not game.is_over() and game.move_number < gc.max_moves:
             legal = game.legal_mask()
@@ -165,6 +180,9 @@ def _rollout(job):
             c = game.to_play
             x = encode_planes(game, legal, net_cfg.extra_planes)
             n = gc.board_size
+            if successors and last is not None:
+                succ[last[0]].append(np.ascontiguousarray(_sym(x, last[1])).astype(np.int8))
+            k = 0
             if sym:
                 k = int(rng.integers(8))
                 perm = sym_perm(n, k)
@@ -175,6 +193,7 @@ def _rollout(job):
             a, lp = _sample(z[0].numpy(), allowed, rng)
             if learner:
                 traj[c].append((x.astype(np.int8), allowed, a, lp, float(v[0])))
+            last = (c, k) if learner else None
             game.play(int(perm[a]) if sym and a < n * n else a)
     w = game.winner()
     out = []
@@ -185,6 +204,10 @@ def _rollout(job):
                             logp=np.array([s[3] for s in steps], np.float32),
                             values=np.array([s[4] for s in steps], np.float32),
                             reward=float(w * c), vs_self=other is None))
+            if successors:
+                valid = np.arange(len(steps)) < len(succ[c])
+                out[-1].update(next_valid=valid, next_planes=np.stack(
+                    succ[c] + [np.zeros_like(steps[0][0])] * int((~valid).sum())))
     return out, game.move_number
 
 
@@ -207,11 +230,12 @@ def _worker_init():
 
 
 # ----------------------------------------------------------------------------- training
-def ppo_update(model, opt, batch, a):
+def ppo_update(model, opt, batch, a, jepa=None, succ=None):
+    """``jepa`` with ``succ`` = (next planes, next valid) adds ``jepa.coef`` * latent prediction loss."""
     X, M, A, LP, ADV, RET = batch
     N = len(A)
     ADV = (ADV - ADV.mean()) / (ADV.std() + 1e-8)
-    stats = []
+    stats, jstats = [], []
     for ep in range(a.epochs):
         perm = np.random.permutation(N)
         kls = []
@@ -223,7 +247,8 @@ def ppo_update(model, opt, batch, a):
             old = torch.from_numpy(LP[idx])
             adv = torch.from_numpy(ADV[idx])
             ret = torch.from_numpy(RET[idx])
-            logits, v = model(x)
+            h = model.encode(x)
+            logits, v = model.heads(h)
             logits = logits.masked_fill(~m, -1e9)
             logp_all = F.log_softmax(logits, 1)
             logp = logp_all.gather(1, act[:, None])[:, 0]
@@ -234,17 +259,28 @@ def ppo_update(model, opt, batch, a):
             ent = -(p * logp_all.masked_fill(~m, 0.0)).sum(1).mean()
             loss = pg + a.vf_coef * vl - a.ent_coef * ent
             opt.zero_grad()
+            if jepa is not None:
+                jl, var = jepa.loss(h, act, torch.from_numpy(succ[0][idx].astype(np.float32)),
+                                    torch.from_numpy(succ[1][idx]))
+                loss = loss + jepa.coef * jl
+                jepa.opt.zero_grad()
+                jstats.append((jl.item(), var))
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), a.max_grad)
             opt.step()
+            if jepa is not None:
+                jepa.step(model)
             kl = (old - logp).mean().item()
             kls.append(kl)
             stats.append((pg.item(), vl.item(), ent.item(), kl))
         if np.mean(kls) > a.target_kl:
             break
     s = np.array(stats)
-    return dict(pg=float(s[:, 0].mean()), vl=float(s[:, 1].mean()), ent=float(s[:, 2].mean()),
-                kl=float(s[:, 3].mean()), epochs=ep + 1)
+    out = dict(pg=float(s[:, 0].mean()), vl=float(s[:, 1].mean()), ent=float(s[:, 2].mean()),
+               kl=float(s[:, 3].mean()), epochs=ep + 1)
+    if jepa is not None:  # jepa: normalised prediction error; jepa_var: variance of the target features
+        out.update(jepa=float(np.mean([j[0] for j in jstats])), jepa_var=float(np.nanmean([j[1] for j in jstats])))
+    return out
 
 
 def bench_random(pool, genome, net_cfg, gc, games, seed):
@@ -291,7 +327,18 @@ def main(argv=None):
                          "chinese: phase 6 (pass any time, two passes end, area scoring, komi 7.5)")
     ap.add_argument("--ban-eye-fill", action="store_true",
                     help="with --rules chinese: never fill your own single-point eye (phase 9 from 244.5 h)")
+    ap.add_argument("--init", default="",
+                    help="start a new run from this full.pt (policy + value head; fresh optimizer and opponent pool)")
+    ap.add_argument("--jepa-coef", type=float, default=0.0,
+                    help="weight of the latent next-state prediction loss (0 = off, plain PPO)")
+    ap.add_argument("--jepa-blocks", type=int, default=2, help="residual blocks of the predictor")
+    ap.add_argument("--jepa-lr", type=float, default=3e-4, help="learning rate of the predictor")
+    ap.add_argument("--jepa-ema", type=float, default=0.99, help="target network decay per minibatch step")
+    ap.add_argument("--jepa-detach", action="store_true",
+                    help="train only the predictor: no latent-loss gradient into the policy network")
     a = ap.parse_args(argv)
+    if a.jepa_coef < 0 or not 0 <= a.jepa_ema <= 1:
+        ap.error("need --jepa-coef >= 0 and 0 <= --jepa-ema <= 1")
 
     os.makedirs(a.out, exist_ok=True)
     net_cfg = NetConfig(board_size=19, arch="resnet", channels=a.channels, blocks=a.blocks,
@@ -305,6 +352,8 @@ def main(argv=None):
     state_path = f"{a.out}/state.pt"
     if a.resume and os.path.exists(state_path):
         st = torch.load(state_path, weights_only=False)
+        if "jepa" in st and a.jepa_coef == 0:
+            raise SystemExit(f"{state_path} was trained with the latent loss: pass --jepa-coef to resume it")
         model.load_state_dict(st["model"])
         opt = torch.optim.Adam(model.parameters(), lr=a.lr)
         opt.load_state_dict(st["opt"])
@@ -320,6 +369,10 @@ def main(argv=None):
         print(f"resumed at iteration {it}, {elapsed / 3600:.2f} h used, lr {a.lr}", flush=True)
     else:
         model.set_genome(random_genome(net_cfg, rng))  # same init distribution as evolution
+        if a.init:
+            src = load_full(a.init)
+            assert src.cfg == net_cfg, f"--init {a.init} has a different network: {src.cfg}"
+            model.load_state_dict(src.state_dict())
         opt = torch.optim.Adam(model.parameters(), lr=a.lr)
         it, elapsed, games_total, steps_total, next_ckpt = 0, 0.0, 0, 0, 0.0
         opp_pool = [model.genome()]
@@ -328,6 +381,14 @@ def main(argv=None):
                    "value_params": sum(p.numel() for p in (*model.v1.parameters(), *model.v2.parameters()))},
                   open(f"{a.out}/config.json", "w"), indent=1)
         open(f"{a.out}/history.jsonl", "w").close()
+
+    jepa = None
+    if a.jepa_coef > 0:
+        jepa = JEPA(model, a.jepa_coef, a.jepa_blocks, a.jepa_lr, a.jepa_ema, a.jepa_detach, a.max_grad, a.seed)
+        if a.resume and os.path.exists(state_path) and "jepa" in st:
+            jepa.load_state_dict(st["jepa"])
+        print(f"latent loss: weight {a.jepa_coef}, predictor "
+              f"{sum(p.numel() for p in jepa.predictor.parameters())} params", flush=True)
 
     ctx = mp.get_context("fork")
     pool = ctx.Pool(a.workers, initializer=_worker_init)
@@ -338,7 +399,8 @@ def main(argv=None):
     def save_state():
         torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "it": it, "elapsed": elapsed,
                     "games": games_total, "steps": steps_total, "pool": opp_pool,
-                    "next_ckpt": next_ckpt, "rng": rng.bit_generator.state}, state_path + ".tmp")
+                    "next_ckpt": next_ckpt, "rng": rng.bit_generator.state,
+                    **({"jepa": jepa.state_dict()} if jepa else {})}, state_path + ".tmp")
         os.replace(state_path + ".tmp", state_path)
 
     anchors = []
@@ -364,7 +426,7 @@ def main(argv=None):
                 opp = anchors[int(rng.integers(len(anchors)))]
             else:
                 opp = opp_pool[int(rng.integers(len(opp_pool)))]
-            jobs.append((pol, vh, opp, 1 if k % 2 == 0 else -1, int(rng.integers(2 ** 31)), net_cfg, gc, a.sym))
+            jobs.append((pol, vh, opp, 1 if k % 2 == 0 else -1, int(rng.integers(2 ** 31)), net_cfg, gc, a.sym, jepa is not None))
         res = pool.map(_rollout, jobs, chunksize=1)
         t1 = time.time()
         trajs = [t for r in res for t in r[0]]
@@ -374,7 +436,8 @@ def main(argv=None):
         A = np.concatenate([t["actions"] for t in trajs])
         LP = np.concatenate([t["logp"] for t in trajs])
         advs, rets = zip(*[gae(t["values"], t["reward"], a.lam) for t in trajs])
-        stats = ppo_update(model, opt, (X, M, A, LP, np.concatenate(advs), np.concatenate(rets)), a)
+        succ = tuple(np.concatenate([t[key] for t in trajs]) for key in ("next_planes", "next_valid")) if jepa else None
+        stats = ppo_update(model, opt, (X, M, A, LP, np.concatenate(advs), np.concatenate(rets)), a, jepa, succ)
         pool_w = [t["reward"] > 0 for t in trajs if not t["vs_self"]]
         it += 1
         games_total += a.games
@@ -391,6 +454,8 @@ def main(argv=None):
                f"moves={rec['moves']:.0f} pool_wr={rec['win_vs_pool'] if pool_w else float('nan'):.2f} "
                f"ent={stats['ent']:.2f} kl={stats['kl']:.3f} vl={stats['vl']:.3f} ep={stats['epochs']} "
                f"({t1 - t0:.1f}+{time.time() - t1:.1f}s)")
+        if jepa:
+            msg += f" jepa={stats['jepa']:.3f}"
         if a.bench_every and it % a.bench_every == 0:
             rec["bench_rm"] = bench_random(pool, model.genome(), net_cfg, gc, a.bench_games, it)
             msg += f" rm={rec['bench_rm']:.2f}"
@@ -405,6 +470,8 @@ def main(argv=None):
     save_population(f"{a.out}/final.pt", finals, net_cfg, [f"final{k}" for k in range(len(finals))],
                     {"it": it, "games": games_total, "hours": elapsed / 3600})
     save_full(f"{a.out}/full.pt", model, {"it": it, "games": games_total, "hours": elapsed / 3600})
+    if jepa:
+        torch.save(jepa.state_dict(), f"{a.out}/jepa.pt")
     pool.close()
     pool.join()
     print(f"done in {elapsed / 3600:.2f} h, {it} iterations, {games_total} games", flush=True)
