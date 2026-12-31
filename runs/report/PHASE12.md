@@ -11,7 +11,6 @@ There are two ways to train the predictor:
 
 * **Only the predictor is trained** (47,136 parameters). P9 plays the games and provides the targets. No PPO, no EMA; the targets are fixed, so they cannot collapse.
 * **Data:** self-play of P9 against itself with sampled moves. Both sides are used, so consecutive positions are complete. Each stretch gets one random board symmetry for all its moves.
-* **No planning yet:** P9 does not use the predictor to choose moves.
 
 ```bash
 python -m goevo.worldmodel --out work/p12_wm_s0 --hours 2 --resume
@@ -52,6 +51,13 @@ Last evaluation (iteration 220, 512 stretches from 16 held-out games):
 * The predictor uses the move, but the effect on the total error is small.
 * P9 picks the same top move on only about 40% of the imagined positions, so they are not yet good enough for choosing moves.
 * The error has been nearly flat since about iteration 120.
+
+### Latent thinking with P9 frozen (`goevo/think.py`, no training)
+For each of P9's 5 best moves: imagine a line of 4 moves (P9's own best move at every imagined position), let P9's value head rate the end, and play the move with the highest `log policy + beta · value`. `--beta 0` is exactly P9.
+```bash
+python -m goevo.think --wm runs/p12_wm_s0/wm.pt --games 64
+```
+`--dynamics real` follows the same lines on real boards. It shows what a perfect predictor would give, so it separates predictor errors from value-head errors.
 
 ## Architecture
 P9 is unchanged: 13 input planes, conv stem, 6 residual blocks, norm + tanh, giving features `z` of shape 32 × 19 × 19. The policy (1×1 conv, pass logit from the mean) and value heads both read `z`.
