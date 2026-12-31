@@ -1,6 +1,6 @@
 # Phase 12: latent next-state prediction (JEPA-style) on top of P9
 
-Status: A trained for 2 h (results below); B implemented, not trained.
+Status: A trained for 2 h + 2 h, latent thinking tested, no gain yet (results below); B implemented, not trained.
 
 There are two ways to train the predictor:
 * **A. World model alone, P9 frozen, several moves in a row** (`goevo/worldmodel.py`). This comes first.
@@ -52,12 +52,38 @@ Last evaluation (iteration 220, 512 stretches from 16 held-out games):
 * P9 picks the same top move on only about 40% of the imagined positions, so they are not yet good enough for choosing moves.
 * The error has been nearly flat since about iteration 120.
 
+### Results: `runs/p12_wmh_s0` (from `p12_wm_s0`, 2 h more with the head loss, 188 iterations)
+Iteration 180, same held-out games:
+
+| Imagined moves | 1 | 2 | 4 | 8 |
+|---|---|---|---|---|
+| `error` | 0.09 | 0.07 | 0.09 | 0.12 |
+| `error_wrong` | 0.11 | 0.10 | 0.11 | 0.14 |
+| `error_capture` | 0.13 | 0.09 | 0.13 | 0.13 |
+| `top1` | 0.46 | 0.52 | 0.48 | 0.45 |
+| `policy_kl` | 0.74 | 0.59 | 0.77 | 0.92 |
+| `value_diff` | 0.06 | 0.05 | 0.06 | 0.08 |
+
+The policy KL fell by about 40-50% and the same top move rose from about 40% to 45-52%. The latent error stayed the same.
+
 ### Latent thinking with P9 frozen (`goevo/think.py`, no training)
 For each of P9's 5 best moves: imagine a line of 4 moves (P9's own best move at every imagined position), let P9's value head rate the end, and play the move with the highest `log policy + beta · value`. `--beta 0` is exactly P9.
 ```bash
 python -m goevo.think --wm runs/p12_wm_s0/wm.pt --games 64
 ```
 `--dynamics real` follows the same lines on real boards. It shows what a perfect predictor would give, so it separates predictor errors from value-head errors.
+
+**Results** (`p12_wmh_s0`, 96 games per setting against plain P9, 5 candidates, depth 4; the same 48 sampled openings with both colours; [`phase12_think.txt`](phase12_think.txt)):
+
+| beta | imagined positions | real positions |
+|---|---|---|
+| 3 | 0.52 ± 0.05 | 0.65 ± 0.05 |
+| 10 | 0.54 ± 0.05 | 0.79 ± 0.04 |
+| 30 | 0.43 ± 0.05 | **0.93 ± 0.03** |
+
+* With real positions the look-ahead is much stronger than P9, so P9's value head and the method are good enough.
+* With imagined positions there is no gain: the predictor is the bottleneck.
+* **Why** (272 positions from 16 other games, one-off check): what counts is the value *difference* between the 5 candidates. After 4 moves it has a spread of 0.060 on real positions and 0.022 on imagined ones, with a correlation of 0.26 (0.51 after 1 move). The imagined positions hardly depend on which candidate was played.
 
 ## Architecture
 P9 is unchanged: 13 input planes, conv stem, 6 residual blocks, norm + tanh, giving features `z` of shape 32 × 19 × 19. The policy (1×1 conv, pass logit from the mean) and value heads both read `z`.
