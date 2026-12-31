@@ -238,7 +238,8 @@ Results after 2000 generations (selection run vs control run):
 
 ### Phase 12: latent next-state prediction on top of P9 (branch `claude/phase12-jepa-from9`)
 * A small predictor learns the network's features of the next position from the current features and the move (JEPA-style, `goevo/jepa.py`). It adds a loss to PPO; P9's network is unchanged.
-* Off by default: `--jepa-coef 0.1` turns it on, `--init runs/p9_s0/full.pt` starts from P9.
+* First step: train the predictor alone, several moves in a row, with P9 frozen: `python -m goevo.worldmodel`.
+* Together with PPO, off by default: `--jepa-coef 0.1` turns it on, `--init runs/p9_s0/full.pt` starts from P9.
 * Implemented, not trained yet. Architecture, loss, training and evaluation: [`runs/report/PHASE12.md`](runs/report/PHASE12.md).
 
 Details: [`runs/report/REPORT.md`](runs/report/REPORT.md). Notebook: `notebooks/phase2_colab.ipynb`.

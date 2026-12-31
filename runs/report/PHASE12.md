@@ -2,6 +2,34 @@
 
 Status: **implemented, not trained yet.** No results here.
 
+There are two ways to train the predictor:
+* **A. World model alone, P9 frozen, several moves in a row** (`goevo/worldmodel.py`). This comes first.
+* **B. Together with PPO, one move** (`goevo/ppo.py --jepa-coef`). Everything from "Architecture" on describes B.
+
+## A. Recurrent world model with P9 frozen
+`zhat_1 = P(z_0, a_0)`, `zhat_2 = P(zhat_1, a_1)`, ... The predictor (same network as in B) is fed its own output for `--unroll` real moves (default 4). Every step is compared with P9's features of the real position; the loss is the mean of the normalised errors.
+
+* **Only the predictor is trained** (47,136 parameters). P9 plays the games and provides the targets. No PPO, no EMA; the targets are fixed, so they cannot collapse.
+* **Data:** self-play of P9 against itself with sampled moves. Both sides are used, so consecutive positions are complete. Each stretch gets one random board symmetry for all its moves.
+* **No planning yet:** P9 does not use the predictor to choose moves.
+
+```bash
+python -m goevo.worldmodel --out work/p12_wm_s0 --hours 2 --resume
+```
+The same command starts and resumes. Use segments of `timeout 6600`. It writes `wm.pt` (predictor), `state.pt` and `history.jsonl`; load the result with `goevo.worldmodel.load_worldmodel`. The settings (`--unroll`, `--blocks`, `--lr`, `--batch`, ...) are first guesses.
+
+Every `--eval-every` iterations it is tested on held-out games for 1 to 8 imagined moves:
+
+| Value | Meaning |
+|---|---|
+| `error` | 0 = perfect, 1 = no better than the mean features |
+| `error_wrong` | same with another legal move put in; must be clearly higher than `error` |
+| `error_capture` | `error` where the move captured |
+| `policy_kl`, `top1` | P9's policy head on the imagined vs the real position |
+| `value_diff` | difference in P9's value; must be well below `value_spread` (always guessing the mean) |
+
+For latent thinking, `top1`, `policy_kl` and `value_diff` matter most: they show whether P9's heads can be trusted on imagined positions.
+
 ## Architecture
 P9 is unchanged: 13 input planes, conv stem, 6 residual blocks, norm + tanh, giving features `z` of shape 32 × 19 × 19. The policy (1×1 conv, pass logit from the mean) and value heads both read `z`.
 
