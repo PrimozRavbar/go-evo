@@ -80,10 +80,23 @@ def unroll(predictor, z0, actions):
     return torch.stack(out, 1)
 
 
-def unroll_loss(predictor, Z, actions):
+def latent_loss(pred, target):
     """Mean over the K steps of the normalised error (1 = no better than the mean features)."""
-    target = Z[:, 1:]
-    return ((unroll(predictor, Z[:, 0], actions) - target) ** 2).mean() / target_variance(target.flatten(0, 1))
+    return ((pred - target) ** 2).mean() / target_variance(target.flatten(0, 1))
+
+
+def head_loss(net, pred, target, planes):
+    """The frozen heads must read the imagined positions like the real ones.
+
+    Returns (KL(policy on real || policy on imagined) over the legal moves, value squared error).
+    ``planes``: the real positions (B, K, P, n, n), for their legal moves."""
+    legal = torch.from_numpy(planes[:, :, 3].reshape(-1, planes.shape[-1] ** 2) != 0)
+    illegal = ~torch.cat([legal, torch.ones(len(legal), 1, dtype=torch.bool)], 1)
+    with torch.no_grad():
+        lp, v = net.heads(target.flatten(0, 1))
+    lq, w = net.heads(pred.flatten(0, 1))
+    lp, lq = (torch.log_softmax(q.masked_fill(illegal, -1e9), 1) for q in (lp, lq))
+    return (lp.exp() * (lp - lq)).sum(1).mean(), ((v - w) ** 2).mean()
 
 
 @torch.no_grad()
@@ -143,6 +156,11 @@ def main(argv=None):
     ap.add_argument("--max-iters", type=int, default=0, help="stop after this many iterations (0 = no limit)")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--init", default="", help="start a new run from the predictor in this wm.pt")
+    ap.add_argument("--policy-coef", type=float, default=0.0,
+                    help="weight of the policy-head KL between imagined and real positions")
+    ap.add_argument("--value-coef", type=float, default=0.0,
+                    help="weight of the squared value-head difference between imagined and real positions")
     ap.add_argument("--unroll", type=int, default=4, help="imagined moves in a row during training")
     ap.add_argument("--blocks", type=int, default=2, help="residual blocks of the predictor")
     ap.add_argument("--lr", type=float, default=1e-3)
@@ -181,6 +199,10 @@ def main(argv=None):
             f.writelines(rows)
         print(f"resumed at iteration {it}, {elapsed / 3600:.2f} h used", flush=True)
     else:
+        if a.init:
+            d = torch.load(a.init, weights_only=False)
+            assert (d["net"], d["blocks"]) == (a.net, a.blocks), "--net / --blocks differ from --init"
+            predictor.load_state_dict(d["predictor"])
         with open(f"{a.out}/config.json", "w") as f:
             json.dump({"args": vars(a)}, f, indent=1)
         open(hist_path, "w").close()
@@ -209,17 +231,21 @@ def main(argv=None):
         losses = []
         for _ in range(a.steps):
             X, A = sample_sequences(buf, a.batch, a.unroll, rng)
-            loss = unroll_loss(predictor, encode_all(net, X), torch.from_numpy(A))
+            Z = encode_all(net, X)
+            pred = unroll(predictor, Z[:, 0], torch.from_numpy(A))
+            latent = latent_loss(pred, Z[:, 1:])
+            kl, vl = head_loss(net, pred, Z[:, 1:], X[:, 1:]) if a.policy_coef or a.value_coef else (torch.zeros(()),) * 2
+            loss = latent + a.policy_coef * kl + a.value_coef * vl
             opt.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(predictor.parameters(), a.max_grad)
             opt.step()
-            losses.append(loss.item())
+            losses.append((latent.item(), kl.item(), vl.item()))
         it += 1
         elapsed += time.time() - t0
-        rec = dict(it=it, hours=round(elapsed / 3600, 4), loss=float(np.mean(losses)),
+        rec = dict(it=it, hours=round(elapsed / 3600, 4), **dict(zip(("loss", "kl", "vl"), np.mean(losses, 0).tolist())),
                    t_play=round(t1 - t0, 1), t_train=round(time.time() - t1, 1))
-        msg = f"[wm] it {it:4d} {elapsed / 3600:5.2f}h loss={rec['loss']:.3f} ({rec['t_play']}+{rec['t_train']}s)"
+        msg = f"[wm] it {it:4d} {elapsed / 3600:5.2f}h loss={rec['loss']:.3f} kl={rec['kl']:.3f} vl={rec['vl']:.4f} ({rec['t_play']}+{rec['t_train']}s)"
         if it == 1 or it % a.eval_every == 0:
             rec["eval"] = ev = evaluate(net, predictor, Xv, Av, np.random.default_rng(2))
             for key in ("error", "error_wrong", "top1"):

@@ -18,6 +18,11 @@ python -m goevo.worldmodel --out work/p12_wm_s0 --hours 2 --resume
 ```
 The same command starts and resumes. Use segments of `timeout 6600`. It writes `wm.pt` (predictor), `state.pt` and `history.jsonl`; load the result with `goevo.worldmodel.load_worldmodel`. The settings (`--unroll`, `--blocks`, `--lr`, `--batch`, ...) are first guesses.
 
+**Head loss** (`--policy-coef`, `--value-coef`, off by default): P9's frozen heads must read the imagined positions like the real ones. It adds `policy_coef · KL(policy on real z || policy on imagined z)` over the legal moves and `value_coef · (value difference)²`. `--init wm.pt` starts from an earlier predictor. Second run:
+```bash
+python -m goevo.worldmodel --out work/p12_wmh_s0 --init runs/p12_wm_s0/wm.pt --policy-coef 0.1 --value-coef 1 --hours 2 --resume
+```
+
 Every `--eval-every` iterations it is tested on held-out games for 1 to 8 imagined moves:
 
 | Value | Meaning |

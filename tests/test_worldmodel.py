@@ -7,8 +7,8 @@ import torch
 from goevo import NativeGo
 from goevo.jepa import Predictor
 from goevo.ppo import load_full, save_full
-from goevo.worldmodel import (encode_all, evaluate, full_game, load_worldmodel, main, sample_sequences, unroll,
-                              unroll_loss)
+from goevo.worldmodel import (encode_all, evaluate, full_game, head_loss, latent_loss, load_worldmodel, main,
+                              sample_sequences, unroll)
 from test_jepa import N, make_model, params, rollout
 
 
@@ -38,7 +38,10 @@ def test_unroll_is_recurrent_and_gradients_reach_only_the_predictor():
     out = unroll(p, Z[:, 0], A)
     assert out.shape == Z[:, 1:].shape
     torch.testing.assert_close(out[:, 2], p(p(p(Z[:, 0], A[:, 0]), A[:, 1]), A[:, 2]))
-    unroll_loss(p, Z, A).backward()
+    kl, vl = head_loss(m, out, Z[:, 1:], X[:, 1:])
+    assert kl.item() > 0 and vl.item() > 0
+    (latent_loss(out, Z[:, 1:]) + kl + vl).backward()
+    assert [q.item() for q in head_loss(m, Z[:, 1:], Z[:, 1:], X[:, 1:])] == [0, 0]
     assert all(q.grad.abs().sum() > 0 for q in p.parameters())
     assert all(q.grad is None for q in m.parameters())
 
@@ -66,9 +69,10 @@ def test_training_script_resumes_and_keeps_the_policy_frozen(tmp_path):
             "--batch", "8", "--steps", "3", "--games", "2", "--buffer", "4", "--max-moves", "60",
             "--eval-every", "1", "--eval-games", "2", "--eval-seqs", "8", "--eval-unroll", "3", "--resume"]
     main(args + ["--max-iters", "1"])
-    main(args + ["--max-iters", "2"])
+    main(args + ["--max-iters", "2", "--policy-coef", "0.1", "--value-coef", "1"])
     hist = [json.loads(r) for r in open(tmp_path / "w/history.jsonl")]
     assert [h["it"] for h in hist] == [1, 2] and len(hist[1]["eval"]["error"]) == 3
     assert torch.equal(params(load_full(net)), before)
+    main(args + ["--max-iters", "1", "--out", str(tmp_path / "x"), "--init", str(tmp_path / "w/wm.pt")])
     net2, pred = load_worldmodel(str(tmp_path / "w/wm.pt"))
     assert torch.equal(params(net2), before) and sum(p.numel() for p in pred.parameters()) > 0
