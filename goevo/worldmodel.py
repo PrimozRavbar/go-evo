@@ -196,11 +196,15 @@ def difference_losses(net, pred, target, M):
             ((dv_hat - dv) ** 2).mean() / (dv ** 2).mean().clamp_min(1e-9))
 
 
-def training_loss(net, predictor, X, A, M, coef):
+def training_loss(net, predictor, X, A, M, coef, online=None):
     """All losses of the world model on one batch. ``net``: frozen network or ``EarlyLatent``; ``M``: lines
-    per position (0 = no difference losses). -> (total, {name: value})"""
+    per position (0 = no difference losses). -> (total, {name: value})
+
+    ``online``: a trainable ``EarlyLatent``. The start latent then comes from its encoder *with* gradient, so
+    the loss also trains the layers before the latent; ``net`` still gives all targets."""
     Z = encode_all(net, X)
-    pred, target = unroll(predictor, Z[:, 0], torch.from_numpy(A)), Z[:, 1:]
+    z0 = Z[:, 0] if online is None else online.encode(torch.from_numpy(X[:, 0].astype(np.float32)))
+    pred, target = unroll(predictor, z0, torch.from_numpy(A)), Z[:, 1:]
     zero = torch.zeros(())
     total = latent = latent_loss(pred, target)
     if isinstance(net, EarlyLatent):  # from here on everything is measured after the rest of the frozen trunk
@@ -279,13 +283,18 @@ SHAPE = ("blocks", "inner", "latent", "width", "norm")  # what defines the predi
 OLD = {"inner": 1, "latent": "last", "width": 32, "norm": True}  # files from before these existed
 
 
+def latent_level(latent):
+    """"first" -> 0 (after the first conv), "block2" -> 2 (after the second residual block)."""
+    return 0 if latent == "first" else int(latent.removeprefix("block"))
+
+
 def build(net_path, d):
     """(frozen network, new predictor) for the predictor settings in ``d``."""
     d = {**OLD, **d}
     net = load_full(net_path).requires_grad_(False)
     if d["latent"] == "last":
         return net, Predictor(net.cfg, d["blocks"], d["inner"])
-    return EarlyLatent(net), EarlyPredictor(net.cfg, d["blocks"], d["inner"], d["width"], d["norm"])
+    return EarlyLatent(net, latent_level(d["latent"])), EarlyPredictor(net.cfg, d["blocks"], d["inner"], d["width"], d["norm"])
 
 
 def load_worldmodel(path: str):
@@ -314,12 +323,12 @@ def main(argv=None):
     ap.add_argument("--unroll", type=int, default=4, help="imagined moves in a row during training")
     ap.add_argument("--blocks", type=int, default=2, help="residual blocks of the predictor")
     ap.add_argument("--inner", type=int, default=1, help="rounds through the predictor's blocks per move")
-    ap.add_argument("--latent", choices=["last", "first"], default="last",
-                    help="what is predicted: the features the heads read, or the output of the first conv")
-    ap.add_argument("--width", type=int, default=32, help="with --latent first: channels of the predictor")
-    ap.add_argument("--no-norm", dest="norm", action="store_false", help="with --latent first: no normalisation")
+    ap.add_argument("--latent", choices=["last", "first"] + [f"block{k}" for k in range(1, 7)], default="last",
+                    help="what is predicted: the features the heads read, or the output of the first conv / block k")
+    ap.add_argument("--width", type=int, default=32, help="with an early --latent: channels of the predictor")
+    ap.add_argument("--no-norm", dest="norm", action="store_false", help="with an early --latent: no normalisation")
     ap.add_argument("--feature-coef", type=float, default=0.3,
-                    help="with --latent first: weight of the error in the last-layer features")
+                    help="with an early --latent: weight of the error in the last-layer features")
     ap.add_argument("--candidates", type=int, default=0,
                     help="train on real lines for this many candidate moves per position (0 = the played moves)")
     ap.add_argument("--branch-share", type=float, default=0.25, help="share of positions with candidate lines")

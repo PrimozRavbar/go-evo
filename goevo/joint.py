@@ -12,6 +12,10 @@ Each iteration:
 3. world-model (JEPA) steps for P on fresh real lines of the *updated* network, so the imagination follows
    the network. Targets are constants; this loss does not change the policy network.
 
+With ``--jepa-coef`` > 0 steps 2 and 3 become one joint loss, L = L_PPO + jepa_coef * L_JEPA, in every PPO
+minibatch: L_JEPA then trains P *and* the network's layers before the latent, so the latent can become
+easier to predict. The targets come from a slowly following copy (EMA) of the network.
+
 Starts from a copy of P9 and its predictor; ``runs/p9_s0`` is never written.
 
     python -m goevo.joint --out work/p12_joint_s0 --wm runs/p12_wmf_s0/wm.pt --resume
@@ -30,12 +34,12 @@ import torch
 import torch.nn as nn
 
 from .engine import EMPTY, make_game
-from .jepa import EarlyLatent
+from .jepa import EarlyLatent, target_variance
 from .match import CHINESE
 from .player import encode_planes, save_population
 from .ppo import PPONet, _sample, _sym, _worker_init, allowed_moves, gae, ppo_update, save_full, sym_perm
 from .think import imagine
-from .worldmodel import (SHAPE, branch_positions, build, evaluate_branches, load_worldmodel, sample_branches,
+from .worldmodel import (SHAPE, branch_positions, build, evaluate_branches, latent_level, load_worldmodel, sample_branches,
                          training_loss)
 
 
@@ -62,13 +66,37 @@ def think(view, predictor, x, allowed, game, M, depth):
     return cand, q, logits[0].numpy(), float(v[0])
 
 
+class JointLoss:
+    """L_JEPA for ``ppo_update``: world-model loss on real lines, with gradient into the encoder."""
+
+    def __init__(self, online, target, predictor, opt, coef, parts_coef, ema, M, batch, rng):
+        self.online, self.target, self.predictor, self.opt = online, target, predictor, opt
+        self.coef, self.parts_coef, self.ema, self.M, self.batch, self.rng = coef, parts_coef, ema, M, batch, rng
+        self.buf, self.parts = [], []
+
+    def minibatch_loss(self, h, act, succ, idx):
+        X, A = sample_branches(self.buf, self.batch // self.M, self.rng)
+        loss, parts = training_loss(self.target, self.predictor, X, A, self.M, self.parts_coef, self.online)
+        self.parts.append(list(parts.values()))
+        with torch.no_grad():  # collapse check: how much the latent still varies
+            var = target_variance(self.target.encode(torch.from_numpy(X[::self.M, 0].astype(np.float32)))).item()
+        return loss, var
+
+    def step(self, model):
+        nn.utils.clip_grad_norm_(self.predictor.parameters(), 1.0)
+        self.opt.step()
+        with torch.no_grad():
+            for t, p in zip(self.target.net.parameters(), model.parameters()):
+                t.lerp_(p, 1.0 - self.ema)
+
+
 def _rebuild(shape, cfg, player):
     """(EarlyLatent or PPONet, predictor, beta) from plain state dicts."""
     from .jepa import EarlyPredictor, Predictor
     net = PPONet(cfg)
     net.load_state_dict(player["net"])
-    if shape["latent"] == "first":
-        net, pred = EarlyLatent(net), EarlyPredictor(cfg, shape["blocks"], shape["inner"], shape["width"], shape["norm"])
+    if shape["latent"] != "last":
+        net, pred = EarlyLatent(net, latent_level(shape["latent"])), EarlyPredictor(cfg, shape["blocks"], shape["inner"], shape["width"], shape["norm"])
     else:
         pred = Predictor(cfg, shape["blocks"], shape["inner"])
     pred.load_state_dict(player["pred"])
@@ -144,6 +172,10 @@ def main(argv=None):
     ap.add_argument("--no-sym", dest="sym", action="store_false")
     ap.add_argument("--max-moves", type=int, default=None)
     # world model
+    ap.add_argument("--jepa-coef", type=float, default=0.0,
+                    help="weight of the joint latent loss, which also trains the layers before the latent "
+                         "(0 = world model trained on its own, network by PPO only)")
+    ap.add_argument("--jepa-ema", type=float, default=0.99, help="with --jepa-coef: target decay per minibatch")
     ap.add_argument("--wm-steps", type=int, default=30, help="world-model steps per iteration")
     ap.add_argument("--wm-batch", type=int, default=80)
     ap.add_argument("--wm-lr", type=float, default=3e-4)
@@ -160,11 +192,14 @@ def main(argv=None):
     src = torch.load(a.wm, weights_only=False)
     shape = {k: v for k, v in {"inner": 1, "latent": "last", "width": 32, "norm": True, **src}.items() if k in SHAPE}
     view, predictor = load_worldmodel(a.wm)
-    model = view.net if shape["latent"] == "first" else view
+    early = shape["latent"] != "last"
+    model = view.net if early else view
     model.requires_grad_(True)
     cfg = model.cfg
     frozen, _ = build(src["net"], shape)  # the world model's view of the current network (no gradients)
-    frozen_net = frozen.net if shape["latent"] == "first" else frozen
+    frozen_net = frozen.net if early else frozen
+    if a.jepa_coef and not early:
+        raise SystemExit("--jepa-coef needs a predictor with an early latent")
     gc = replace(CHINESE, forbid_own_eye_fill=True, max_moves=a.max_moves).resolved()
     coef = {k: getattr(a, k + "_coef") for k in ("feature", "policy", "value", "latent_diff", "value_diff")}
     log_beta = nn.Parameter(torch.tensor(float(np.log(a.beta))))
@@ -186,6 +221,7 @@ def main(argv=None):
             log_beta.copy_(st["log_beta"])
         opt.load_state_dict(st["opt"])
         wm_opt.load_state_dict(st["wm_opt"])
+        frozen_net.load_state_dict(st["target"])
         for o, lrs in ((opt, (a.lr, a.beta_lr)), (wm_opt, (a.wm_lr,))):
             for g, lr in zip(o.param_groups, lrs):
                 g["lr"] = lr
@@ -210,9 +246,15 @@ def main(argv=None):
           f"budget {a.hours} h", flush=True)
     buf = []
 
+    joint = JointLoss(view, frozen, predictor, wm_opt, a.jepa_coef, coef, a.jepa_ema, a.moves, a.wm_batch,
+                      rng) if a.jepa_coef else None
+
+    def new_lines():
+        return (buf + lines(rng.integers(2 ** 31, size=a.wm_games if buf else 4 * a.wm_games), a.wm_share))[-a.wm_buffer:]
+
     def save():
         torch.save({"model": model.state_dict(), "predictor": predictor.state_dict(), "log_beta": log_beta.detach(),
-                    "opt": opt.state_dict(), "wm_opt": wm_opt.state_dict(), "it": it, "elapsed": elapsed,
+                    "opt": opt.state_dict(), "wm_opt": wm_opt.state_dict(), "target": frozen_net.state_dict(), "it": it, "elapsed": elapsed,
                     "games": games_total, "pool": pool_players, "rng": rng.bit_generator.state}, state_path + ".tmp")
         os.replace(state_path + ".tmp", state_path)
         info = {"it": it, "games": games_total, "hours": elapsed / 3600, "beta": float(log_beta.exp().item())}
@@ -234,14 +276,17 @@ def main(argv=None):
         cat = lambda k: np.concatenate([t[k] for t in trajs])
         adv, ret = zip(*[gae(t["values"], t["reward"], a.lam) for t in trajs])
         cand, q = torch.from_numpy(cat("cand")), torch.from_numpy(cat("q"))
+        if joint:
+            buf, parts = new_lines(), []
+            joint.buf, joint.parts = buf, parts
         stats = ppo_update(model, opt, (cat("planes"), cat("allowed"), cat("actions"), cat("logp"),
-                                        np.concatenate(adv), np.concatenate(ret)), a,
+                                        np.concatenate(adv), np.concatenate(ret)), a, joint,
                            adjust=lambda lg, i: lg + bonus(cand[i], q[i], log_beta.exp(), lg.shape[1]))
         t2 = time.time()
-        frozen_net.load_state_dict(model.state_dict())
-        buf = (buf + lines(rng.integers(2 ** 31, size=a.wm_games if buf else 4 * a.wm_games), a.wm_share))[-a.wm_buffer:]
-        parts = []
-        for _ in range(a.wm_steps):
+        if not joint:
+            frozen_net.load_state_dict(model.state_dict())
+            buf, parts = new_lines(), []
+        for _ in range(0 if joint else a.wm_steps):
             X, A = sample_branches(buf, a.wm_batch // a.moves, rng)
             loss, p = training_loss(frozen, predictor, X, A, a.moves, coef)
             wm_opt.zero_grad()

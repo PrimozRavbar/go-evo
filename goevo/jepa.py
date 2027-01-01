@@ -69,10 +69,10 @@ class PlainBlock(nn.Module):
 
 
 class EarlyPredictor(nn.Module):
-    """Predictor for the latent after the encoder's *first* conv (``EarlyLatent``).
+    """Predictor for a latent from inside the encoder (``EarlyLatent``).
 
-    That latent is a linear picture of the board, so the output is a linear map of (z, move) plus a
-    correction from ``blocks`` residual blocks of ``width`` channels, run ``inner`` times."""
+    After the first conv that latent is a linear picture of the board, so the output is a linear map of
+    (z, move) plus a correction from ``blocks`` residual blocks of ``width`` channels, run ``inner`` times."""
 
     def __init__(self, cfg: NetConfig, blocks=2, inner=1, width=32, norm=True):
         super().__init__()
@@ -94,21 +94,29 @@ class EarlyPredictor(nn.Module):
 
 
 class EarlyLatent(nn.Module):
-    """The same network with its latent moved to the output of the first conv.
+    """The same network with its latent moved to the output of the first conv, or of block ``level``.
 
-    ``encode`` is only that conv; ``heads`` first runs the rest of the trunk (``features``)."""
+    ``encode`` is the trunk up to there; ``heads`` first runs the rest of the trunk (``features``)."""
 
-    def __init__(self, net):
+    def __init__(self, net, level=0):
         super().__init__()
+        self.level = level
         self.net, self.cfg = net, net.cfg
         self.genome, self.value_head = net.genome, net.value_head
 
     def encode(self, x):
-        return self.net.pi.stem(x)
+        h = self.net.pi.stem(x)
+        for b in self.net.pi.blocks[:self.level]:
+            h = b(h)
+        return h
+
+    def encoder_parameters(self):
+        """The weights before the latent."""
+        return [*self.net.pi.stem.parameters(), *self.net.pi.blocks[:self.level].parameters()]
 
     def features(self, h):
         r = self.net.pi
-        for b in r.blocks:
+        for b in r.blocks[self.level:]:
             h = b(h)
         return r.act(r.norm(h))
 
@@ -145,6 +153,9 @@ class JEPA:
             var = target_variance(tgt)
         pred = self.predictor(z.detach() if self.detach else z, actions[valid])
         return ((pred - tgt) ** 2).mean() / var, var.item()
+
+    def minibatch_loss(self, h, act, succ, idx):
+        return self.loss(h, act, torch.from_numpy(succ[0][idx].astype("float32")), torch.from_numpy(succ[1][idx]))
 
     def step(self, model):
         """Predictor update, then target <- ema * target + (1 - ema) * online. Call after the PPO step.

@@ -263,8 +263,7 @@ def ppo_update(model, opt, batch, a, jepa=None, succ=None, adjust=None):
             loss = pg + a.vf_coef * vl - a.ent_coef * ent
             opt.zero_grad()
             if jepa is not None:
-                jl, var = jepa.loss(h, act, torch.from_numpy(succ[0][idx].astype(np.float32)),
-                                    torch.from_numpy(succ[1][idx]))
+                jl, var = jepa.minibatch_loss(h, act, succ, idx)
                 loss = loss + jepa.coef * jl
                 jepa.opt.zero_grad()
                 jstats.append((jl.item(), var))

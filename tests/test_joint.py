@@ -78,3 +78,41 @@ def test_joint_script_trains_both_and_keeps_p9(tmp_path):
     assert load_full(out + "/full.pt").cfg == old.cfg
     wr, _ = match(out + "/wm.pt", 2, workers=2, opening=4, max_moves=12, depth=1, opp=WM, opp_beta=30.0)
     assert 0 <= wr <= 1
+
+
+def test_joint_loss_trains_predictor_and_only_the_layers_before_the_latent():
+    from goevo.jepa import EarlyLatent, EarlyPredictor
+    from goevo.worldmodel import training_loss
+    online, target = (EarlyLatent(load_full("runs/p9_s0/full.pt"), 2) for _ in range(2))
+    target.requires_grad_(False)
+    pred = EarlyPredictor(online.cfg, 1, 1, 8, False)
+    rng = np.random.default_rng(0)
+    X, A = rng.integers(0, 2, size=(6, 3, 13, 19, 19)).astype(np.int8), rng.integers(0, 362, size=(6, 2))
+    coef = dict(feature=0.3, policy=0.1, value=1.0, latent_diff=0.3, value_diff=0.1)
+    x = torch.from_numpy(X[:, 0].astype(np.float32))
+    for got, want in zip(online(x), online.heads(online.encode(x))):
+        torch.testing.assert_close(got, want)
+    training_loss(target, pred, X, A, 3, coef, online)[0].backward()
+    before = {id(p) for p in online.encoder_parameters()}
+    assert len(before) == 2 + 2 * 8
+    for p in online.net.parameters():
+        assert (p.grad is not None and p.grad.abs().sum() > 0) == (id(p) in before)
+    assert all(p.grad is None for p in target.parameters())
+    assert all(p.grad is not None for p in pred.parameters())
+
+
+def test_joint_script_with_joint_loss(tmp_path):
+    from goevo.jepa import EarlyPredictor
+    from goevo.worldmodel import load_worldmodel as load
+    cfg = load_full("runs/p9_s0/full.pt").cfg
+    shape = dict(blocks=1, inner=1, latent="block2", width=8, norm=False)
+    wm = str(tmp_path / "wm.pt")
+    torch.save({"net": "runs/p9_s0/full.pt", **shape, "predictor": EarlyPredictor(cfg, 1, 1, 8, False).state_dict()}, wm)
+    args = ["--out", str(tmp_path / "j"), "--wm", wm, "--games", "2", "--workers", "2", "--depth", "1", "--max-moves", "24",
+            "--epochs", "1", "--minibatch", "64", "--wm-batch", "10", "--wm-games", "1", "--wm-share", "1",
+            "--jepa-coef", "0.1", "--eval-every", "100", "--resume"]
+    main(args + ["--max-iters", "1"])
+    main(args + ["--max-iters", "2"])
+    hist = [json.loads(r) for r in open(tmp_path / "j/history.jsonl")]
+    assert len(hist) == 2 and all(h["jepa_var"] > 0 and h["wm"]["loss"] > 0 for h in hist)
+    assert load(str(tmp_path / "j/wm.pt"))[0].level == 2

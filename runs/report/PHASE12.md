@@ -152,13 +152,15 @@ python -m goevo.think --wm runs/p12_wm_s0/wm.pt --games 64
 | 4 | 100 | 0.72 ± 0.05 |
 | 6 | 30 | 0.78 ± 0.04 |
 
-Latent thinking now makes P9 stronger in every setting. The best of six settings is partly luck, so it is replayed on new openings.
+Latent thinking now makes P9 stronger in every setting. The best of six settings is partly luck, so it was replayed on 100 new openings with both colours: **0.77 ± 0.03 (200 games)**. The gain is real.
 
 ### Joint training: PPO + world model, with thinking in the games (`goevo/joint.py`)
 The policy that plays is `softmax(policy logits + beta · (Q − mean Q))`, where Q comes from latent thinking and is zero for all but the candidate moves. Each iteration:
 1. **Self-play with thinking** on a random share of the moves (`--think-share`, to save time), against itself or earlier versions.
 2. **PPO** on the policy network, the value head and beta. Q is stored with the move and treated as part of the observation: no gradient goes through the imagination, so PPO is exact and costs no more than before.
 3. **World-model steps** for the predictor on fresh real lines of the updated network, so it follows the network's changes. Its loss does not change the policy network.
+
+**Joint loss (`--jepa-coef` λ > 0):** steps 2 and 3 become one loss in every PPO minibatch, `L = L_PPO + λ · L_JEPA`. `L_JEPA` then trains the predictor *and* P9's layers before the latent, so the latent can become easier to predict. Targets come from an EMA copy of the network. This needs a latent with several layers before it: `goevo.worldmodel --latent block2` trains a predictor for the output of block 2. Watch `jepa_var` (variance of the latent) for collapse.
 
 It starts from a copy of P9; `runs/p9_s0` is not touched. `goevo.think --opp` plays two such players against each other.
 ```bash
