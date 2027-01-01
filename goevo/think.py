@@ -102,7 +102,13 @@ class ThinkingPlayer(Player):
         self.gc = replace(CHINESE, forbid_own_eye_fill=True).resolved()
 
     def select_move(self, game, allowed, legal, max_moves, temperature=0.0, rng=None):
-        return choose(self.view, self.predictor, game, self.gc, **self.kw)[0]
+        # the batches are tiny: several threads only get in each other's way (up to 25x slower on a busy machine)
+        threads = torch.get_num_threads()
+        torch.set_num_threads(1)
+        try:
+            return choose(self.view, self.predictor, game, self.gc, **self.kw)[0]
+        finally:
+            torch.set_num_threads(threads)
 
 
 def _match(job):
