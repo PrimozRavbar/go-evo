@@ -74,6 +74,17 @@ The policy KL fell by about 40-50% and the same top move rose from about 40% to 
 python -m goevo.worldmodel --out work/p12_wmc_s0 --init runs/p12_wmh_s0/wm.pt --inner 3 --candidates 5 --batch 125 --games 8 --policy-coef 0.1 --value-coef 1 --latent-diff-coef 0.3 --value-diff-coef 0.3 --eval-seqs 256 --hours 3.6 --resume
 ```
 
+**Result:** stopped after 0.5 h. `corr` rose to about 0.5 within 10 iterations and stayed there.
+
+**Pilot: why?** One move ahead, 30 min on one core per variant, trained from scratch on a fixed set of 5,107 positions, tested on 320 others:
+
+| Predictor | Weights | Steps | corr, z only | corr, z + real board |
+|---|---|---|---|---|
+| 32 channels, 2 blocks × 3 rounds | 48k-52k | about 6,500 | 0.58 | 0.60 |
+| 80 channels, 4 blocks | 490k-499k | about 2,150 | 0.56 | 0.62 |
+
+Neither size nor the missing board makes a clear difference in this time. A guess: `z` is the output of P9's *last* layer, so the predictor has to imitate all of P9's layers at once.
+
 ### Latent thinking with P9 frozen (`goevo/think.py`, no training)
 For each of P9's 5 best moves: imagine a line of 4 moves (P9's own best move at every imagined position), let P9's value head rate the end, and play the move with the highest `log policy + beta · value`. `--beta 0` is exactly P9.
 ```bash
