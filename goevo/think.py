@@ -27,7 +27,7 @@ import torch
 
 from .engine import EMPTY, make_game
 from .match import CHINESE
-from .player import encode_planes
+from .player import Player, encode_planes
 from .ppo import _sample, _worker_init, allowed_moves
 from .worldmodel import load_worldmodel
 
@@ -85,6 +85,24 @@ def choose(net, predictor, game, gc, moves=5, depth=4, beta=10.0, dynamics="late
         if game._passes > 0:  # passing now ends the game: the result is known, nothing to imagine
             q[first == len(allowed) - 1] = game.winner() * game.to_play
     return int(first[np.argmax(logp[first] + beta * q)]), int(first[0])
+
+
+class ThinkingPlayer(Player):
+    """Network + predictor as an ordinary player, for ``play_game`` and the notebooks.
+
+        PLAYERS["PPO 9 + P"] = ThinkingPlayer("runs/p12_wmf_s0/wm.pt")
+
+    Its ``logits`` (the policy shown next to the board) are the network's own, before thinking; the move it
+    plays is the one after thinking. Always plays its best move (``temperature`` is ignored), by P9's rules."""
+
+    def __init__(self, wm, moves=5, depth=6, beta=30.0, name="PPO 9 + P"):
+        self.view, self.predictor = load_worldmodel(wm)
+        super().__init__(self.view.genome(), self.view.cfg, name=name)
+        self.kw = dict(moves=moves, depth=depth, beta=beta)
+        self.gc = replace(CHINESE, forbid_own_eye_fill=True).resolved()
+
+    def select_move(self, game, allowed, legal, max_moves, temperature=0.0, rng=None):
+        return choose(self.view, self.predictor, game, self.gc, **self.kw)[0]
 
 
 def _match(job):

@@ -8,7 +8,7 @@ import torch
 from goevo.engine import make_game
 from goevo.match import CHINESE
 from goevo.player import Player, encode_planes
-from goevo.think import choose, imagine, look_ahead, match
+from goevo.think import ThinkingPlayer, choose, imagine, look_ahead, match
 from goevo.worldmodel import load_worldmodel
 
 WM = "runs/p12_wm_s0/wm.pt"
@@ -73,3 +73,13 @@ def test_thinking_does_not_touch_the_game(wm):
 def test_match_runs():
     wr, changed = match(WM, 2, workers=2, opening=4, max_moves=16, depth=2)
     assert 0 <= wr <= 1 and 0 <= changed <= 1
+
+
+def test_thinking_player_in_notebook_functions(wm):
+    from goevo.match import play_game
+    from goevo.policyview import play_game_with_policy
+    p = ThinkingPlayer(WM, depth=2)
+    p9 = Player(wm[0].genome(), wm[0].cfg, name="PPO 9")
+    gc = replace(CHINESE, forbid_own_eye_fill=True, max_moves=8)
+    a, b = play_game(p, p9, gc), play_game_with_policy(p, p9, gc, np.random.default_rng(0))
+    assert a.moves == b.moves and len(a.moves) == 8 and a.black == "PPO 9 + P"
