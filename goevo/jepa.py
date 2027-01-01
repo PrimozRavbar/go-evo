@@ -33,10 +33,14 @@ def action_planes(actions: torch.Tensor, n: int) -> torch.Tensor:
 
 
 class Predictor(nn.Module):
-    """(z_t, a_t) -> zhat_t+1: conv, ``blocks`` residual blocks, then norm + activation like the encoder's end."""
+    """(z_t, a_t) -> zhat_t+1: conv, ``blocks`` residual blocks, then norm + activation like the encoder's end.
 
-    def __init__(self, cfg: NetConfig, blocks: int = 2):
+    ``inner`` > 1 runs the blocks that many times per move with the same weights, so the effect of a
+    move can travel further over the board (4 points per block and round)."""
+
+    def __init__(self, cfg: NetConfig, blocks: int = 2, inner: int = 1):
         super().__init__()
+        self.inner = inner
         C, act = cfg.channels, _ACT[cfg.activation]()
         self.stem = nn.Conv2d(C + 2, C, 3, padding=1)
         self.blocks = nn.ModuleList([ResBlock(C, act) for _ in range(blocks)])
@@ -45,8 +49,9 @@ class Predictor(nn.Module):
 
     def forward(self, z, actions):
         h = self.stem(torch.cat([z, action_planes(actions, z.shape[-1])], 1))
-        for b in self.blocks:
-            h = b(h)
+        for _ in range(self.inner):
+            for b in self.blocks:
+                h = b(h)
         return self.act(self.norm(h))
 
 

@@ -66,6 +66,14 @@ Iteration 180, same held-out games:
 
 The policy KL fell by about 40-50% and the same top move rose from about 40% to 45-52%. The latent error stayed the same.
 
+### Training on alternatives (`--candidates`, `--inner`)
+* **`--candidates 5`:** at a share of the self-play positions, each of P9's 5 best moves is played on a real board and continued with P9's best replies. The predictor is trained on all 5 lines. Two extra losses compare the *differences between the 5 lines* (their values minus the mean of the 5), in the features (`dz`) and in P9's value (`dv`). Both are divided by the size of the real differences, so 1 = "all moves look the same" and 0 = perfect.
+* **`--inner 3`:** the predictor's two residual blocks run 3 times per move with the same weights, so a move can reach further over the board (8 points per round) without more parameters.
+* **Evaluation:** `corr` is the correlation between the imagined and real value differences; `same_best` is how often the best-valued line is the same.
+```bash
+python -m goevo.worldmodel --out work/p12_wmc_s0 --init runs/p12_wmh_s0/wm.pt --inner 3 --candidates 5 --batch 125 --games 8 --policy-coef 0.1 --value-coef 1 --latent-diff-coef 0.3 --value-diff-coef 0.3 --eval-seqs 256 --hours 3.6 --resume
+```
+
 ### Latent thinking with P9 frozen (`goevo/think.py`, no training)
 For each of P9's 5 best moves: imagine a line of 4 moves (P9's own best move at every imagined position), let P9's value head rate the end, and play the move with the highest `log policy + beta · value`. `--beta 0` is exactly P9.
 ```bash

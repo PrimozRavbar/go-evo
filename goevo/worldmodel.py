@@ -10,10 +10,15 @@ States are seen by the player to move, so the view swaps at every step, and ``ne
 the policy and value of the player to move in the imagined position.
 
     python -m goevo.worldmodel --out work/p12_wm_s0 --hours 2 --resume
+
+``--candidates M`` trains on alternatives: from one position, each of the policy's M best moves is
+played on a real board and continued with the policy's best replies. Extra losses on the *differences*
+between the M lines make the predictor tell the moves apart, which is what choosing a move needs.
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import multiprocessing as mp
 import os
@@ -25,8 +30,11 @@ import torch
 import torch.nn as nn
 
 from .jepa import Predictor, target_variance
+from .engine import make_game
 from .match import CHINESE
-from .ppo import _rollout, _sym, _worker_init, load_full, sym_perm
+from .player import encode_planes
+from .ppo import (PPONet, _rollout, _sample, _sym, _worker_init, allowed_moves, load_full, load_value_head,
+                  sym_perm)
 
 
 def full_game(trajs):
@@ -63,6 +71,72 @@ def sample_sequences(games, batch, K, rng, sym=True):
     return np.stack(X_out), np.stack(A_out)
 
 
+def _branch_game(job):
+    """One self-play game; at a share ``p`` of its positions, M real lines of K moves: the policy's M best
+    moves, each continued with its best replies. -> planes (G, M, K + 1, P, n, n), moves (G, M, K).
+
+    Positions where a line would end the game, or with fewer than M moves, are skipped."""
+    pol, vh, seed, cfg, gc, M, K, p = job
+    net = PPONet(cfg).eval()
+    net.set_genome(pol)
+    load_value_head(net, vh)
+    rng = np.random.default_rng(seed)
+    game, Xs, As = make_game(gc.board_size, gc.komi, gc.backend), [], []
+
+    def look(g):
+        legal = g.legal_mask()
+        return encode_planes(g, legal, cfg.extra_planes), allowed_moves(g, legal, gc)
+
+    def lines(x0, first):
+        gs = [copy.deepcopy(game) for _ in first]
+        X, A, a = [np.stack([x0] * len(first))], [], first
+        for k in range(K):
+            A.append(a)
+            for g, m in zip(gs, a):
+                g.play(int(m))
+            if any(g.is_over() for g in gs):
+                return None
+            obs = [look(g) for g in gs]
+            X.append(np.stack([o[0] for o in obs]))
+            if k < K - 1:
+                z = net(torch.from_numpy(X[-1]))[0].numpy()
+                a = np.where(np.stack([o[1] for o in obs]), z, -np.inf).argmax(1)
+        return np.stack(X, 1).astype(np.int8), np.stack(A, 1)
+
+    with torch.no_grad():
+        while not game.is_over() and game.move_number < gc.max_moves:
+            x, allowed = look(game)
+            z = net(torch.from_numpy(x)[None])[0][0].numpy()
+            if rng.random() < p and allowed.sum() >= M:
+                got = lines(x, np.argsort(-np.where(allowed, z, -np.inf), kind="stable")[:M])
+                if got is not None:
+                    Xs.append(got[0])
+                    As.append(got[1])
+            game.play(_sample(z, allowed, rng)[0])
+    return Xs, As
+
+
+def branch_positions(pool, net, gc, seeds, M, K, p=0.25):
+    """-> list of (planes (M, K + 1, P, n, n), moves (M, K)), one per position."""
+    pol, vh = net.genome(), net.value_head()
+    res = pool.map(_branch_game, [(pol, vh, int(s), net.cfg, gc, M, K, p) for s in seeds], chunksize=1)
+    return [g for Xs, As in res for g in zip(Xs, As)]
+
+
+def sample_branches(groups, n_groups, rng, sym=True):
+    """Random positions with all their lines -> planes (n_groups * M, K + 1, ...), moves (n_groups * M, K).
+
+    One random symmetry per position, the same for all its lines."""
+    X_out, A_out = [], []
+    for g in rng.choice(len(groups), size=n_groups, replace=n_groups > len(groups)):
+        X, A = groups[g]
+        n, k = X.shape[-1], int(rng.integers(8)) if sym else 0
+        inv = np.append(np.argsort(sym_perm(n, k)), n * n)
+        X_out.append(_sym(X, k))
+        A_out.append(inv[A])
+    return np.concatenate(X_out), np.concatenate(A_out)
+
+
 def encode_all(net, X, chunk=1024):
     """(B, K + 1, P, n, n) planes -> (B, K + 1, C, n, n) features of the frozen encoder."""
     flat = torch.from_numpy(X.reshape((-1,) + X.shape[2:]).astype(np.float32))
@@ -97,6 +171,47 @@ def head_loss(net, pred, target, planes):
     lq, w = net.heads(pred.flatten(0, 1))
     lp, lq = (torch.log_softmax(q.masked_fill(illegal, -1e9), 1) for q in (lp, lq))
     return (lp.exp() * (lp - lq)).sum(1).mean(), ((v - w) ** 2).mean()
+
+
+def between(x, M):
+    """x (G * M, ...) minus its mean over the M lines of the same position."""
+    x = x.reshape((-1, M) + x.shape[1:])
+    return x - x.mean(1, keepdim=True)
+
+
+def line_values(net, Z):
+    """(B, K, C, n, n) -> (B, K) values."""
+    return net.heads(Z.flatten(0, 1))[1].reshape(Z.shape[:2])
+
+
+def difference_losses(net, pred, target, M):
+    """Errors in the differences between the M lines of a position, for the features and for the value.
+
+    Both are divided by the size of the real differences: 1 = no better than "all moves are the same"."""
+    dz, dz_hat = between(target, M), between(pred, M)
+    with torch.no_grad():
+        dv = between(line_values(net, target), M)
+    dv_hat = between(line_values(net, pred), M)
+    return (((dz_hat - dz) ** 2).mean() / (dz ** 2).mean().clamp_min(1e-6),
+            ((dv_hat - dv) ** 2).mean() / (dv ** 2).mean().clamp_min(1e-9))
+
+
+@torch.no_grad()
+def evaluate_branches(net, predictor, X, A, M):
+    """Per number of imagined moves: correlation between the imagined and real value differences of the M
+    lines, size of the differences (std), and how often the best-valued line is the same."""
+    Z = encode_all(net, X)
+    w = line_values(net, unroll(predictor, Z[:, 0], torch.from_numpy(A)))
+    v = line_values(net, Z[:, 1:])
+    out = {k: [] for k in ("corr", "std_real", "std_imagined", "same_best")}
+    for k in range(A.shape[1]):
+        a, b = between(w[:, k], M), between(v[:, k], M)
+        out["corr"].append(((a * b).sum() / (a.norm() * b.norm()).clamp_min(1e-9)).item())
+        out["std_real"].append(b.pow(2).mean().sqrt().item())
+        out["std_imagined"].append(a.pow(2).mean().sqrt().item())
+        s = -1 if k % 2 == 0 else 1  # after an odd number of moves the value is the opponent's
+        out["same_best"].append(((s * a).argmax(1) == (s * b).argmax(1)).float().mean().item())
+    return out
 
 
 @torch.no_grad()
@@ -143,7 +258,7 @@ def load_worldmodel(path: str):
     """Load ``wm.pt``: (frozen policy + value network it belongs to, predictor), both in eval mode."""
     d = torch.load(path, weights_only=False)
     net = load_full(d["net"]).requires_grad_(False)
-    pred = Predictor(net.cfg, d["blocks"])
+    pred = Predictor(net.cfg, d["blocks"], d.get("inner", 1))
     pred.load_state_dict(d["predictor"])
     return net, pred.eval()
 
@@ -163,6 +278,13 @@ def main(argv=None):
                     help="weight of the squared value-head difference between imagined and real positions")
     ap.add_argument("--unroll", type=int, default=4, help="imagined moves in a row during training")
     ap.add_argument("--blocks", type=int, default=2, help="residual blocks of the predictor")
+    ap.add_argument("--inner", type=int, default=1, help="rounds through the predictor's blocks per move")
+    ap.add_argument("--candidates", type=int, default=0,
+                    help="train on real lines for this many candidate moves per position (0 = the played moves)")
+    ap.add_argument("--branch-share", type=float, default=0.25, help="share of positions with candidate lines")
+    ap.add_argument("--branch-buffer", type=int, default=8000, help="positions kept in memory")
+    ap.add_argument("--latent-diff-coef", type=float, default=0.3, help="with --candidates: feature differences")
+    ap.add_argument("--value-diff-coef", type=float, default=0.3, help="with --candidates: value differences")
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--batch", type=int, default=128, help="sequences per step")
     ap.add_argument("--steps", type=int, default=50, help="training steps per iteration")
@@ -181,13 +303,14 @@ def main(argv=None):
     net = load_full(a.net).requires_grad_(False)
     gc = replace(CHINESE, forbid_own_eye_fill=True, max_moves=a.max_moves).resolved()  # P9 rules
     torch.manual_seed(a.seed)
-    predictor = Predictor(net.cfg, a.blocks)
+    predictor = Predictor(net.cfg, a.blocks, a.inner)
     opt = torch.optim.Adam(predictor.parameters(), lr=a.lr)
     rng = np.random.default_rng(a.seed)
     it, elapsed, state_path, hist_path = 0, 0.0, f"{a.out}/state.pt", f"{a.out}/history.jsonl"
     if a.resume and os.path.exists(state_path):
         st = torch.load(state_path, weights_only=False)
-        assert (st["net"], st["blocks"]) == (a.net, a.blocks), "--net / --blocks differ from the saved run"
+        assert (st["net"], st["blocks"], st.get("inner", 1)) == (a.net, a.blocks, a.inner), \
+            "--net / --blocks / --inner differ from the saved run"
         predictor.load_state_dict(st["predictor"])
         opt.load_state_dict(st["opt"])
         opt.param_groups[0]["lr"] = a.lr
@@ -216,40 +339,55 @@ def main(argv=None):
     val = play_games(pool, net, gc, 2 ** 31 + np.arange(a.eval_games))
     Xv, Av = sample_sequences(val, a.eval_seqs, a.eval_unroll, np.random.default_rng(1), sym=False)
     new_games = lambda n: play_games(pool, net, gc, rng.integers(2 ** 31, size=n))
+    M = a.candidates
+    if M:
+        Xb, Ab = sample_branches(branch_positions(pool, net, gc, 2 ** 31 + 1000 + np.arange(a.eval_games), M,
+                                                  a.unroll, a.branch_share / 2), 200, np.random.default_rng(1), sym=False)
     buf = []
 
     def save():
-        d = {"net": a.net, "blocks": a.blocks, "predictor": predictor.state_dict(), "it": it, "elapsed": elapsed}
+        d = {"net": a.net, "blocks": a.blocks, "inner": a.inner, "predictor": predictor.state_dict(), "it": it, "elapsed": elapsed}
         torch.save(d, f"{a.out}/wm.pt")
         torch.save({**d, "opt": opt.state_dict(), "rng": rng.bit_generator.state}, state_path + ".tmp")
         os.replace(state_path + ".tmp", state_path)
 
     while elapsed < a.hours * 3600 and (a.max_iters <= 0 or it < a.max_iters):
         t0 = time.time()
-        buf = (buf + new_games(a.games if buf else max(a.games, a.buffer // 4)))[-a.buffer:]
+        if M:
+            n = a.games if buf else 4 * a.games
+            buf = (buf + branch_positions(pool, net, gc, rng.integers(2 ** 31, size=n), M, a.unroll,
+                                          a.branch_share))[-a.branch_buffer:]
+        else:
+            buf = (buf + new_games(a.games if buf else max(a.games, a.buffer // 4)))[-a.buffer:]
         t1 = time.time()
         losses = []
         for _ in range(a.steps):
-            X, A = sample_sequences(buf, a.batch, a.unroll, rng)
+            X, A = sample_branches(buf, a.batch // M, rng) if M else sample_sequences(buf, a.batch, a.unroll, rng)
             Z = encode_all(net, X)
             pred = unroll(predictor, Z[:, 0], torch.from_numpy(A))
             latent = latent_loss(pred, Z[:, 1:])
             kl, vl = head_loss(net, pred, Z[:, 1:], X[:, 1:]) if a.policy_coef or a.value_coef else (torch.zeros(()),) * 2
             loss = latent + a.policy_coef * kl + a.value_coef * vl
+            dz, dv = difference_losses(net, pred, Z[:, 1:], M) if M else (torch.zeros(()),) * 2
+            loss = loss + a.latent_diff_coef * dz + a.value_diff_coef * dv
             opt.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(predictor.parameters(), a.max_grad)
             opt.step()
-            losses.append((latent.item(), kl.item(), vl.item()))
+            losses.append((latent.item(), kl.item(), vl.item(), dz.item(), dv.item()))
         it += 1
         elapsed += time.time() - t0
-        rec = dict(it=it, hours=round(elapsed / 3600, 4), **dict(zip(("loss", "kl", "vl"), np.mean(losses, 0).tolist())),
+        rec = dict(it=it, hours=round(elapsed / 3600, 4), **dict(zip(("loss", "kl", "vl", "dz", "dv"), np.mean(losses, 0).tolist())),
                    t_play=round(t1 - t0, 1), t_train=round(time.time() - t1, 1))
-        msg = f"[wm] it {it:4d} {elapsed / 3600:5.2f}h loss={rec['loss']:.3f} kl={rec['kl']:.3f} vl={rec['vl']:.4f} ({rec['t_play']}+{rec['t_train']}s)"
+        msg = f"[wm] it {it:4d} {elapsed / 3600:5.2f}h loss={rec['loss']:.3f} kl={rec['kl']:.3f} vl={rec['vl']:.4f} dz={rec['dz']:.3f} dv={rec['dv']:.3f} ({rec['t_play']}+{rec['t_train']}s)"
         if it == 1 or it % a.eval_every == 0:
             rec["eval"] = ev = evaluate(net, predictor, Xv, Av, np.random.default_rng(2))
             for key in ("error", "error_wrong", "top1"):
                 msg += f" {key}=" + "/".join(f"{v:.2f}" for v in ev[key])
+            if M:
+                rec["branches"] = br = evaluate_branches(net, predictor, Xb, Ab, M)
+                for key in ("corr", "same_best"):
+                    msg += f" {key}=" + "/".join(f"{v:.2f}" for v in br[key])
         print(msg, flush=True)
         with open(hist_path, "a") as f:
             f.write(json.dumps(rec) + "\n")

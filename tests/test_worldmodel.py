@@ -7,9 +7,10 @@ import torch
 from goevo import NativeGo
 from goevo.jepa import Predictor
 from goevo.ppo import load_full, save_full
-from goevo.worldmodel import (encode_all, evaluate, full_game, head_loss, latent_loss, load_worldmodel, main,
-                              sample_sequences, unroll)
-from test_jepa import N, make_model, params, rollout
+from goevo.worldmodel import (encode_all, _branch_game, between, difference_losses, evaluate,
+                              evaluate_branches, full_game, head_loss, latent_loss, load_worldmodel, main,
+                              sample_branches, sample_sequences, unroll)
+from test_jepa import CFG, GC, N, make_model, params, rollout
 
 
 def games(m, k=4):
@@ -74,5 +75,46 @@ def test_training_script_resumes_and_keeps_the_policy_frozen(tmp_path):
     assert [h["it"] for h in hist] == [1, 2] and len(hist[1]["eval"]["error"]) == 3
     assert torch.equal(params(load_full(net)), before)
     main(args + ["--max-iters", "1", "--out", str(tmp_path / "x"), "--init", str(tmp_path / "w/wm.pt")])
+    main(args + ["--max-iters", "1", "--out", str(tmp_path / "b"), "--init", str(tmp_path / "w/wm.pt"),
+                 "--candidates", "3", "--inner", "2", "--branch-share", "1"])
+    row = json.loads(open(tmp_path / "b/history.jsonl").readlines()[-1])
+    assert row["dz"] > 0 and row["dv"] > 0 and len(row["branches"]["corr"]) == 2
+    assert load_worldmodel(str(tmp_path / "b/wm.pt"))[1].inner == 2
     net2, pred = load_worldmodel(str(tmp_path / "w/wm.pt"))
     assert torch.equal(params(net2), before) and sum(p.numel() for p in pred.parameters()) > 0
+
+
+def test_candidate_lines_are_real_and_share_their_start():
+    m = make_model()
+    M, K = 4, 3
+    Xs, As = _branch_game((m.genome(), m.value_head(), 0, CFG, GC, M, K, 0.3))
+    assert len(Xs) > 5
+    X, A = sample_branches(list(zip(Xs, As)), 12, np.random.default_rng(0))
+    assert X.shape == (12 * M, K + 1, 13, N, N) and A.shape == (12 * M, K)
+    for g in range(12):
+        x, a = X[g * M:(g + 1) * M], A[g * M:(g + 1) * M]
+        assert (x[:, 0] == x[0, 0]).all() and len(set(a[:, 0])) == M
+        for i in range(M):
+            for k in range(K):
+                e = NativeGo(N, 7.5)
+                e._board[:] = x[i, k, 0] - x[i, k, 1]
+                e.play(int(a[i, k]))
+                np.testing.assert_array_equal(x[i, k + 1, 1].astype(int) - x[i, k + 1, 0], e.board)
+
+
+def test_difference_losses():
+    m = make_model().requires_grad_(False)
+    Xs, As = _branch_game((m.genome(), m.value_head(), 0, CFG, GC, 3, 2, 0.5))
+    X, A = sample_branches(list(zip(Xs, As)), 6, np.random.default_rng(0))
+    Z = encode_all(m, X)
+    assert [q.item() for q in difference_losses(m, Z[:, 1:], Z[:, 1:], 3)] == [0, 0]
+    same = Z[:, 1:].reshape(6, 3, *Z[:, 1:].shape[1:])[:, :1].expand(-1, 3, -1, -1, -1, -1).flatten(0, 1)
+    np.testing.assert_allclose([q.item() for q in difference_losses(m, same, Z[:, 1:], 3)], 1, atol=1e-3)
+    assert between(torch.arange(6.0), 3).tolist() == [[-1, 0, 1]] * 2
+    p = Predictor(m.cfg, 1, inner=2)
+    sum(difference_losses(m, unroll(p, Z[:, 0], torch.from_numpy(A)), Z[:, 1:], 3)).backward()
+    assert all(q.grad.abs().sum() > 0 for q in p.stem.parameters())
+    steps = iter(range(9))
+    ev = evaluate_branches(m, lambda z, a: Z[:, next(steps) + 1], X, A, 3)
+    np.testing.assert_allclose(ev["corr"], 1, atol=1e-5)
+    assert ev["same_best"] == [1, 1]
