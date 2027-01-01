@@ -100,6 +100,20 @@ Pilot, one move ahead, 30 min on one core per variant, 58k weights, tested on 40
 
 All four early variants were still improving at the end.
 
+Pilot on the predictor itself (first conv as latent, same test, 30 min):
+
+| Predictor (2 blocks) | Steps | error in last features | error in differences | corr | same top move |
+|---|---|---|---|---|---|
+| 32 channels, 3 rounds, norm | 4,405 | 0.031 | 0.38 | 0.61 | 75% |
+| 32 channels, 3 rounds, no norm | 5,003 | 0.031 | 0.27 | 0.71 | 78% |
+| 64 channels, 1 round, no norm | 4,390 | 0.022 | 0.26 | 0.77 | 78% |
+| 64 channels, 3 rounds, no norm | 2,503 | 0.023 | 0.29 | 0.75 | 78% |
+
+Without normalisation is better. The last one learns most per step and is used for the long run (179k weights, 5.4 h):
+```bash
+python -m goevo.worldmodel --out work/p12_wmf_s0 --latent first --no-norm --width 64 --inner 3 --candidates 5 --games 8 --batch 80 --lr 2e-3 --lr-final 1e-4 --policy-coef 0.1 --value-coef 1 --latent-diff-coef 0.3 --value-diff-coef 0.1 --eval-seqs 256 --hours 5.4 --resume
+```
+
 ### Latent thinking with P9 frozen (`goevo/think.py`, no training)
 For each of P9's 5 best moves: imagine a line of 4 moves (P9's own best move at every imagined position), let P9's value head rate the end, and play the move with the highest `log policy + beta · value`. `--beta 0` is exactly P9.
 ```bash

@@ -306,6 +306,8 @@ def main(argv=None):
     ap.add_argument("--latent-diff-coef", type=float, default=0.3, help="with --candidates: feature differences")
     ap.add_argument("--value-diff-coef", type=float, default=0.3, help="with --candidates: value differences")
     ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--lr-final", type=float, default=None,
+                    help="learning rate falls linearly from --lr to this over --hours (default: constant)")
     ap.add_argument("--batch", type=int, default=128, help="sequences per step")
     ap.add_argument("--steps", type=int, default=50, help="training steps per iteration")
     ap.add_argument("--games", type=int, default=16, help="new games per iteration")
@@ -375,6 +377,9 @@ def main(argv=None):
 
     while elapsed < a.hours * 3600 and (a.max_iters <= 0 or it < a.max_iters):
         t0 = time.time()
+        if a.lr_final is not None:
+            done = min(elapsed / (a.hours * 3600), 1.0)
+            opt.param_groups[0]["lr"] = a.lr + (a.lr_final - a.lr) * done
         if M:
             n = a.games if buf else 4 * a.games
             buf = (buf + branch_positions(pool, net, gc, rng.integers(2 ** 31, size=n), M, a.unroll,

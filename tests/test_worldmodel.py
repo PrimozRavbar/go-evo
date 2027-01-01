@@ -81,7 +81,7 @@ def test_training_script_resumes_and_keeps_the_policy_frozen(tmp_path):
     assert row["dz"] > 0 and row["dv"] > 0 and len(row["branches"]["corr"]) == 2
     assert load_worldmodel(str(tmp_path / "b/wm.pt"))[1].inner == 2
     early = args + ["--out", str(tmp_path / "e"), "--candidates", "3", "--branch-share", "1", "--latent", "first",
-                    "--no-norm", "--width", "12", "--policy-coef", "0.1"]
+                    "--no-norm", "--width", "12", "--policy-coef", "0.1", "--lr-final", "1e-5"]
     main(early + ["--max-iters", "1"])
     main(early + ["--max-iters", "2"])
     enet, epred = load_worldmodel(str(tmp_path / "e/wm.pt"))
