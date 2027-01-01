@@ -90,12 +90,14 @@ def choose(net, predictor, game, gc, moves=5, depth=4, beta=10.0, dynamics="late
 class ThinkingPlayer(Player):
     """Network + predictor as an ordinary player, for ``play_game`` and the notebooks.
 
-        PLAYERS["PPO 9 + P"] = ThinkingPlayer("runs/p12_wmf_s0/wm.pt")
+        PLAYERS["PPO 9 + P"] = ThinkingPlayer("runs/p12_wmf_s0/wm.pt")     # P12a
+
+    (The notebooks choose the rules by the start of that label: "PPO 9" gives P9's rules.)
 
     Its ``logits`` (the policy shown next to the board) are the network's own, before thinking; the move it
     plays is the one after thinking. Always plays its best move (``temperature`` is ignored), by P9's rules."""
 
-    def __init__(self, wm, moves=5, depth=6, beta=30.0, name="PPO 9 + P"):
+    def __init__(self, wm, moves=5, depth=6, beta=30.0, name="P12a"):
         self.view, self.predictor = load_worldmodel(wm)
         super().__init__(self.view.genome(), self.view.cfg, name=name)
         self.kw = dict(moves=moves, depth=depth, beta=beta)

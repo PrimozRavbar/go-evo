@@ -236,11 +236,13 @@ Results after 2000 generations (selection run vs control run):
 * Play against them by clicking on the board: `notebooks/games_click_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/games_click_colab.ipynb)
 * Train PPO yourself, every step written out in the notebook: `notebooks/ppo_training_colab.ipynb` [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/PrimozRavbar/go-evo/blob/main/notebooks/ppo_training_colab.ipynb)
 
-### Phase 12: latent next-state prediction on top of P9 (branch `claude/phase12-jepa-from9`)
-* A small predictor learns the network's features of the next position from the current features and the move (JEPA-style, `goevo/jepa.py`). It adds a loss to PPO; P9's network is unchanged.
-* First step: train the predictor alone, several moves in a row, with P9 frozen: `python -m goevo.worldmodel`.
-* Together with PPO, off by default: `--jepa-coef 0.1` turns it on, `--init runs/p9_s0/full.pt` starts from P9.
-* Look-ahead of 4 moves with P9's value head beats P9 in 93% of games when it follows real positions, but gives no gain on imagined ones: the predictor does not yet tell the candidate moves apart well enough. Joint training has not been run. Architecture, loss, training and evaluation: [`runs/report/PHASE12.md`](runs/report/PHASE12.md).
+### Phase 12: world model and latent thinking on top of P9 (branch `claude/phase12-jepa-from9`)
+A recurrent **predictor**, trained with a JEPA loss, imagines the network's latent after each move. **Thinking** = imagine a line for each of the 5 best moves, let the value head rate the ends, then choose.
+* **P12a:** P9 frozen + predictor (`runs/p12_wmf_s0`). Wins 77% of 200 games against P9.
+* **P12b:** a copy of P9 and the predictor trained together by self-play with thinking; the JEPA loss trains only the predictor. Training.
+* **P12c:** joint loss, the JEPA loss also trains the network. Next.
+
+P9 itself is unchanged. Method, results and commands: [`runs/report/PHASE12.md`](runs/report/PHASE12.md).
 
 Details: [`runs/report/REPORT.md`](runs/report/REPORT.md). Notebook: `notebooks/phase2_colab.ipynb`.
 

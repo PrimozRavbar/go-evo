@@ -82,4 +82,4 @@ def test_thinking_player_in_notebook_functions(wm):
     p9 = Player(wm[0].genome(), wm[0].cfg, name="PPO 9")
     gc = replace(CHINESE, forbid_own_eye_fill=True, max_moves=8)
     a, b = play_game(p, p9, gc), play_game_with_policy(p, p9, gc, np.random.default_rng(0))
-    assert a.moves == b.moves and len(a.moves) == 8 and a.black == "PPO 9 + P"
+    assert a.moves == b.moves and len(a.moves) == 8 and a.black == "P12a"

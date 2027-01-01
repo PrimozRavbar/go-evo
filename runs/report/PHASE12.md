@@ -1,6 +1,15 @@
 # Phase 12: latent next-state prediction (JEPA-style) on top of P9
 
-Status: A trained for 2 h + 2 h, then a better version; latent thinking beats plain P9 (results below); joint training with thinking implemented; B implemented, not trained.
+## Names
+| Name | What it is | Files | Status |
+|---|---|---|---|
+| **P9** | the original, no thinking | `runs/p9_s0` | done |
+| **P12a** | P9 + predictor, P9 frozen, with thinking | `runs/p12_wmf_s0` | done, wins 77% against P9 |
+| **P12b** | copy of P9 and predictor trained together; the JEPA loss trains only the predictor | `work/p12_joint_s0` | training |
+| **P12c** | joint loss: the JEPA loss also trains the network; latent after block 2 | | next |
+
+* **Network:** the policy/value net (P9 or its trained copy). **Predictor:** the recurrent net that imagines the next latent (`P` in formulas). **Thinking:** imagining moves with the predictor before choosing one.
+* Earlier predictors (`p12_wm_s0`, `p12_wmh_s0`) were steps towards P12a. One-move PPO + JEPA (section "B" below) was built first and never trained.
 
 There are two ways to train the predictor:
 * **A. World model alone, P9 frozen, several moves in a row** (`goevo/worldmodel.py`). This comes first.
@@ -85,7 +94,7 @@ python -m goevo.worldmodel --out work/p12_wmc_s0 --init runs/p12_wmh_s0/wm.pt --
 
 Neither size nor the missing board makes a clear difference in this time. A guess: `z` is the output of P9's *last* layer, so the predictor has to imitate all of P9's layers at once.
 
-### Early latent (`--latent first`)
+### Early latent (`--latent first`): the predictor of P12a
 The latent is P9's *first* conv output instead of its last features, and P9's own frozen layers compute the rest from the predicted latent. A move's effect is mostly local there. The predictor is recurrent and trained as before; the other losses are measured after P9's remaining layers.
 
 Pilot, one move ahead, 30 min on one core per variant, 58k weights, tested on 400 other positions:
@@ -141,7 +150,7 @@ python -m goevo.think --wm runs/p12_wm_s0/wm.pt --games 64
 * With imagined positions there is no gain: the predictor is the bottleneck.
 * **Why** (272 positions from 16 other games, one-off check): what counts is the value *difference* between the 5 candidates. After 4 moves it has a spread of 0.060 on real positions and 0.022 on imagined ones, with a correlation of 0.26 (0.51 after 1 move). The imagined positions hardly depend on which candidate was played.
 
-**With the early-latent predictor** (`p12_wmf_s0`, same test, 96 games each; [`phase12_think_early.txt`](phase12_think_early.txt)):
+**P12a** (early-latent predictor, `p12_wmf_s0`, same test, 96 games each; [`phase12_think_early.txt`](phase12_think_early.txt)):
 
 | depth | beta | wins against plain P9 |
 |---|---|---|
@@ -154,13 +163,13 @@ python -m goevo.think --wm runs/p12_wm_s0/wm.pt --games 64
 
 Latent thinking now makes P9 stronger in every setting. The best of six settings is partly luck, so it was replayed on 100 new openings with both colours: **0.77 ± 0.03 (200 games)**, and the same 0.77 with beta 100 ([`phase12_think_confirm.txt`](phase12_think_confirm.txt)). The gain is real.
 
-### Joint training: PPO + world model, with thinking in the games (`goevo/joint.py`)
-The policy that plays is `softmax(policy logits + beta · (Q − mean Q))`, where Q comes from latent thinking and is zero for all but the candidate moves. Each iteration:
+### P12b and P12c: joint training with thinking in the games (`goevo/joint.py`)
+The policy that plays is `softmax(policy logits + beta · (Q − mean Q))`, where Q comes from latent thinking and is zero for all but the candidate moves. Each iteration of P12b:
 1. **Self-play with thinking** on a random share of the moves (`--think-share`, to save time), against itself or earlier versions.
 2. **PPO** on the policy network, the value head and beta. Q is stored with the move and treated as part of the observation: no gradient goes through the imagination, so PPO is exact and costs no more than before.
 3. **World-model steps** for the predictor on fresh real lines of the updated network, so it follows the network's changes. Its loss does not change the policy network.
 
-**Joint loss (`--jepa-coef` λ > 0):** steps 2 and 3 become one loss in every PPO minibatch, `L = L_PPO + λ · L_JEPA`. `L_JEPA` then trains the predictor *and* P9's layers before the latent, so the latent can become easier to predict. Targets come from an EMA copy of the network. This needs a latent with several layers before it: `goevo.worldmodel --latent block2` trains a predictor for the output of block 2. Watch `jepa_var` (variance of the latent) for collapse.
+**P12c, the joint loss (`--jepa-coef` λ > 0):** steps 2 and 3 become one loss in every PPO minibatch, `L = L_PPO + λ · L_JEPA`. `L_JEPA` then trains the predictor *and* P9's layers before the latent, so the latent can become easier to predict. Targets come from an EMA copy of the network. This needs a latent with several layers before it: `goevo.worldmodel --latent block2` trains a predictor for the output of block 2. Watch `jepa_var` (variance of the latent) for collapse.
 
 It starts from a copy of P9; `runs/p9_s0` is not touched. `goevo.think --opp` plays two such players against each other.
 ```bash
