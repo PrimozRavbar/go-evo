@@ -1,6 +1,6 @@
 # Phase 12: latent next-state prediction (JEPA-style) on top of P9
 
-Status: A trained for 2 h + 2 h, latent thinking tested, no gain yet (results below); B implemented, not trained.
+Status: A trained for 2 h + 2 h, then a better version; latent thinking beats plain P9 (results below); joint training with thinking implemented; B implemented, not trained.
 
 There are two ways to train the predictor:
 * **A. World model alone, P9 frozen, several moves in a row** (`goevo/worldmodel.py`). This comes first.
@@ -114,6 +114,14 @@ Without normalisation is better. The last one learns most per step and is used f
 python -m goevo.worldmodel --out work/p12_wmf_s0 --latent first --no-norm --width 64 --inner 3 --candidates 5 --games 8 --batch 80 --lr 2e-3 --lr-final 1e-4 --policy-coef 0.1 --value-coef 1 --latent-diff-coef 0.3 --value-diff-coef 0.1 --eval-seqs 256 --hours 5.4 --resume
 ```
 
+**Result of the long run** (`runs/p12_wmf_s0`, 5.35 h, 242 iterations; stopped by the segment limit just before 5.4 h). Last evaluation, iteration 240:
+
+| Imagined moves | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| same top move | 76% | 79% | 71% | 77% |
+| corr of value differences | 0.86 | 0.83 | 0.80 | 0.76 |
+| same best candidate | 75% | 81% | 78% | 76% |
+
 ### Latent thinking with P9 frozen (`goevo/think.py`, no training)
 For each of P9's 5 best moves: imagine a line of 4 moves (P9's own best move at every imagined position), let P9's value head rate the end, and play the move with the highest `log policy + beta · value`. `--beta 0` is exactly P9.
 ```bash
@@ -132,6 +140,30 @@ python -m goevo.think --wm runs/p12_wm_s0/wm.pt --games 64
 * With real positions the look-ahead is much stronger than P9, so P9's value head and the method are good enough.
 * With imagined positions there is no gain: the predictor is the bottleneck.
 * **Why** (272 positions from 16 other games, one-off check): what counts is the value *difference* between the 5 candidates. After 4 moves it has a spread of 0.060 on real positions and 0.022 on imagined ones, with a correlation of 0.26 (0.51 after 1 move). The imagined positions hardly depend on which candidate was played.
+
+**With the early-latent predictor** (`p12_wmf_s0`, same test, 96 games each; [`phase12_think_early.txt`](phase12_think_early.txt)):
+
+| depth | beta | wins against plain P9 |
+|---|---|---|
+| 1 | 30 | 0.65 ± 0.05 |
+| 2 | 30 | 0.63 ± 0.05 |
+| 4 | 10 | 0.65 ± 0.05 |
+| 4 | 30 | 0.64 ± 0.05 |
+| 4 | 100 | 0.72 ± 0.05 |
+| 6 | 30 | 0.78 ± 0.04 |
+
+Latent thinking now makes P9 stronger in every setting. The best of six settings is partly luck, so it is replayed on new openings.
+
+### Joint training: PPO + world model, with thinking in the games (`goevo/joint.py`)
+The policy that plays is `softmax(policy logits + beta · (Q − mean Q))`, where Q comes from latent thinking and is zero for all but the candidate moves. Each iteration:
+1. **Self-play with thinking** on a random share of the moves (`--think-share`, to save time), against itself or earlier versions.
+2. **PPO** on the policy network, the value head and beta. Q is stored with the move and treated as part of the observation: no gradient goes through the imagination, so PPO is exact and costs no more than before.
+3. **World-model steps** for the predictor on fresh real lines of the updated network, so it follows the network's changes. Its loss does not change the policy network.
+
+It starts from a copy of P9; `runs/p9_s0` is not touched. `goevo.think --opp` plays two such players against each other.
+```bash
+python -m goevo.joint --out work/p12_joint_s0 --wm runs/p12_wmf_s0/wm.pt --resume
+```
 
 ## Architecture
 P9 is unchanged: 13 input planes, conv stem, 6 residual blocks, norm + tanh, giving features `z` of shape 32 × 19 × 19. The policy (1×1 conv, pass logit from the mean) and value heads both read `z`.

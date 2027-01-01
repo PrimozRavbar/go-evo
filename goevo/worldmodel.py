@@ -196,6 +196,27 @@ def difference_losses(net, pred, target, M):
             ((dv_hat - dv) ** 2).mean() / (dv ** 2).mean().clamp_min(1e-9))
 
 
+def training_loss(net, predictor, X, A, M, coef):
+    """All losses of the world model on one batch. ``net``: frozen network or ``EarlyLatent``; ``M``: lines
+    per position (0 = no difference losses). -> (total, {name: value})"""
+    Z = encode_all(net, X)
+    pred, target = unroll(predictor, Z[:, 0], torch.from_numpy(A)), Z[:, 1:]
+    zero = torch.zeros(())
+    total = latent = latent_loss(pred, target)
+    if isinstance(net, EarlyLatent):  # from here on everything is measured after the rest of the frozen trunk
+        shp = pred.shape[:2] + (-1,) + pred.shape[3:]
+        with torch.no_grad():
+            target = net.features(target.flatten(0, 1)).reshape(shp)
+        pred = net.features(pred.flatten(0, 1)).reshape(shp)
+        total = total + coef["feature"] * latent_loss(pred, target)
+        net = net.net
+    kl, vl = head_loss(net, pred, target, X[:, 1:]) if coef["policy"] or coef["value"] else (zero, zero)
+    dz, dv = difference_losses(net, pred, target, M) if M else (zero, zero)
+    total = (total + coef["policy"] * kl + coef["value"] * vl
+             + coef["latent_diff"] * dz + coef["value_diff"] * dv)
+    return total, dict(loss=latent.item(), kl=kl.item(), vl=vl.item(), dz=dz.item(), dv=dv.item())
+
+
 @torch.no_grad()
 def evaluate_branches(net, predictor, X, A, M):
     """Per number of imagined moves: correlation between the imagined and real value differences of the M
@@ -326,8 +347,7 @@ def main(argv=None):
     gc = replace(CHINESE, forbid_own_eye_fill=True, max_moves=a.max_moves).resolved()  # P9 rules
     torch.manual_seed(a.seed)
     net, predictor = build(a.net, shape)
-    features = net.features if a.latent == "first" else None
-    readout = net.net if a.latent == "first" else net  # its heads read last-layer features
+    coef = {k: getattr(a, k + "_coef") for k in ("feature", "policy", "value", "latent_diff", "value_diff")}
     opt = torch.optim.Adam(predictor.parameters(), lr=a.lr)
     rng = np.random.default_rng(a.seed)
     it, elapsed, state_path, hist_path = 0, 0.0, f"{a.out}/state.pt", f"{a.out}/history.jsonl"
@@ -390,25 +410,12 @@ def main(argv=None):
         losses = []
         for _ in range(a.steps):
             X, A = sample_branches(buf, a.batch // M, rng) if M else sample_sequences(buf, a.batch, a.unroll, rng)
-            Z = encode_all(net, X)
-            pred = unroll(predictor, Z[:, 0], torch.from_numpy(A))
-            target = Z[:, 1:]
-            loss = latent = latent_loss(pred, target)
-            if features:  # from here on everything is measured after the rest of the frozen trunk
-                shp = pred.shape[:2] + (-1,) + pred.shape[3:]
-                with torch.no_grad():
-                    target = features(target.flatten(0, 1)).reshape(shp)
-                pred = features(pred.flatten(0, 1)).reshape(shp)
-                loss = loss + a.feature_coef * latent_loss(pred, target)
-            kl, vl = head_loss(readout, pred, target, X[:, 1:]) if a.policy_coef or a.value_coef else (torch.zeros(()),) * 2
-            loss = loss + a.policy_coef * kl + a.value_coef * vl
-            dz, dv = difference_losses(readout, pred, target, M) if M else (torch.zeros(()),) * 2
-            loss = loss + a.latent_diff_coef * dz + a.value_diff_coef * dv
+            loss, parts = training_loss(net, predictor, X, A, M, coef)
             opt.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(predictor.parameters(), a.max_grad)
             opt.step()
-            losses.append((latent.item(), kl.item(), vl.item(), dz.item(), dv.item()))
+            losses.append(list(parts.values()))
         it += 1
         elapsed += time.time() - t0
         rec = dict(it=it, hours=round(elapsed / 3600, 4), **dict(zip(("loss", "kl", "vl", "dz", "dv"), np.mean(losses, 0).tolist())),

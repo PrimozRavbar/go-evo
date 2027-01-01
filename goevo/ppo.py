@@ -230,8 +230,9 @@ def _worker_init():
 
 
 # ----------------------------------------------------------------------------- training
-def ppo_update(model, opt, batch, a, jepa=None, succ=None):
-    """``jepa`` with ``succ`` = (next planes, next valid) adds ``jepa.coef`` * latent prediction loss."""
+def ppo_update(model, opt, batch, a, jepa=None, succ=None, adjust=None):
+    """``jepa`` with ``succ`` = (next planes, next valid) adds ``jepa.coef`` * latent prediction loss.
+    ``adjust(logits, rows)`` may change the logits, e.g. by the result of thinking (``goevo.joint``)."""
     X, M, A, LP, ADV, RET = batch
     N = len(A)
     ADV = (ADV - ADV.mean()) / (ADV.std() + 1e-8)
@@ -249,6 +250,8 @@ def ppo_update(model, opt, batch, a, jepa=None, succ=None):
             ret = torch.from_numpy(RET[idx])
             h = model.encode(x)
             logits, v = model.heads(h)
+            if adjust is not None:
+                logits = adjust(logits, idx)
             logits = logits.masked_fill(~m, -1e9)
             logp_all = F.log_softmax(logits, 1)
             logp = logp_all.gather(1, act[:, None])[:, 0]

@@ -1,0 +1,6 @@
+latent moves=5 depth=4 beta=30.0: win rate vs P9 0.635 ± 0.049 (n=96), 22.3% of moves changed
+latent moves=5 depth=4 beta=10.0: win rate vs P9 0.646 ± 0.049 (n=96), 11.0% of moves changed
+latent moves=5 depth=2 beta=30.0: win rate vs P9 0.625 ± 0.049 (n=96), 21.1% of moves changed
+latent moves=5 depth=4 beta=100.0: win rate vs P9 0.719 ± 0.046 (n=96), 34.6% of moves changed
+latent moves=5 depth=1 beta=30.0: win rate vs P9 0.646 ± 0.049 (n=96), 17.9% of moves changed
+latent moves=5 depth=6 beta=30.0: win rate vs P9 0.781 ± 0.042 (n=96), 21.2% of moves changed

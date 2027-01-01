@@ -88,9 +88,13 @@ def choose(net, predictor, game, gc, moves=5, depth=4, beta=10.0, dynamics="late
 
 
 def _match(job):
-    """One game thinker vs plain P9 after a sampled opening. -> (won, thinker's moves, moves changed)."""
-    wm, seed, colour, opening, gc, kw = job
+    """One game after a sampled opening. -> (thinker won, its moves, moves changed).
+
+    The opponent is the network of ``wm`` without thinking, or ``opp`` (another wm.pt; thinks with the same
+    settings but its own ``opp_beta``, 0 = no thinking)."""
+    wm, seed, colour, opening, gc, kw, opp, opp_beta = job
     net, predictor = load_worldmodel(wm)
+    onet, opred = load_worldmodel(opp) if opp else (net, predictor)
     rng = np.random.default_rng(seed)
     game = make_game(gc.board_size, gc.komi, gc.backend)
     n_moves = changed = 0
@@ -98,21 +102,21 @@ def _match(job):
         while not game.is_over() and game.move_number < gc.max_moves:
             if game.move_number < opening:
                 legal = game.legal_mask()
-                z, _ = net(torch.from_numpy(encode_planes(game, legal, net.cfg.extra_planes))[None])
+                z, _ = onet(torch.from_numpy(encode_planes(game, legal, net.cfg.extra_planes))[None])
                 a, _ = _sample(z[0].numpy(), allowed_moves(game, legal, gc), rng)
             elif game.to_play == colour:
                 a, own = choose(net, predictor, game, gc, **kw)
                 n_moves, changed = n_moves + 1, changed + (a != own)
             else:
-                a, _ = choose(net, predictor, game, gc, beta=0)
+                a, _ = choose(onet, opred, game, gc, **{**kw, "beta": opp_beta})
             game.play(a)
     return game.winner() == colour, n_moves, changed
 
 
-def match(wm, games, workers=4, opening=12, seed=0, max_moves=None, **kw):
-    """Win rate of thinking P9 against plain P9. Each sampled opening is played with both colours."""
+def match(wm, games, workers=4, opening=12, seed=0, max_moves=None, opp=None, opp_beta=0.0, **kw):
+    """Win rate of the thinker against plain P9 (or ``opp``, see ``_match``). Each sampled opening is played with both colours."""
     gc = replace(CHINESE, forbid_own_eye_fill=True, max_moves=max_moves).resolved()  # P9 rules
-    jobs = [(wm, seed + k // 2, 1 if k % 2 == 0 else -1, opening, gc, kw) for k in range(games)]
+    jobs = [(wm, seed + k // 2, 1 if k % 2 == 0 else -1, opening, gc, kw, opp, opp_beta) for k in range(games)]
     with mp.get_context("fork").Pool(workers, initializer=_worker_init) as pool:
         res = np.array(pool.map(_match, jobs, chunksize=1), float)
     return res[:, 0].mean(), res[:, 2].sum() / max(res[:, 1].sum(), 1)
@@ -130,10 +134,12 @@ def main(argv=None):
     ap.add_argument("--beta", type=float, default=10.0, help="weight of the imagined value")
     ap.add_argument("--dynamics", choices=["latent", "real"], default="latent")
     ap.add_argument("--max-moves", type=int, default=None)
+    ap.add_argument("--opp", default=None, help="opponent's wm.pt (default: the same network)")
+    ap.add_argument("--opp-beta", type=float, default=0.0, help="opponent's beta (0 = plays without thinking)")
     a = ap.parse_args(argv)
-    wr, ch = match(a.wm, a.games, a.workers, a.opening, a.seed, a.max_moves,
+    wr, ch = match(a.wm, a.games, a.workers, a.opening, a.seed, a.max_moves, a.opp, a.opp_beta,
                    moves=a.moves, depth=a.depth, beta=a.beta, dynamics=a.dynamics)
-    print(f"{a.dynamics} moves={a.moves} depth={a.depth} beta={a.beta}: win rate vs P9 {wr:.3f} "
+    print(f"{a.dynamics} moves={a.moves} depth={a.depth} beta={a.beta}: win rate vs {(a.opp or 'itself') + (f' beta={a.opp_beta}' if a.opp_beta else ' without thinking')} {wr:.3f} "
           f"± {(wr * (1 - wr) / a.games) ** 0.5:.3f} (n={a.games}), {ch:.1%} of moves changed", flush=True)
 
 
