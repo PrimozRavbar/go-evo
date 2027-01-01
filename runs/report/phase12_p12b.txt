@@ -1,0 +1,3 @@
+latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.609 ± 0.061 (n=64), 20.9% of moves changed
+latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.594 ± 0.061 (n=64), 20.9% of moves changed
+latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.578 ± 0.062 (n=64), 20.8% of moves changed
