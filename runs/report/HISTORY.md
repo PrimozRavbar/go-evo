@@ -4,6 +4,8 @@ The phase notes that used to be in the README, unchanged. Each phase from 2 on a
 
 ## Phase 1 (done)
 
+Notebook: `notebooks/phase1_colab.ipynb`. Players are genomes (flat weight vectors) that play each other; the results are their fitness.
+
 * **Go API:** [PettingZoo `classic.go_v5`](https://pettingzoo.farama.org/environments/classic/go/), driven through its standard AEC API (`goevo.engine.PettingZooGo`).
 * **Own engine as fallback:** `goevo.engine.NativeGo`, in pure numpy. It is used automatically when PettingZoo can't be imported.
   It has the same rules: area scoring with komi, suicide illegal, simple ko, game ends after two passes.

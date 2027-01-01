@@ -13,6 +13,15 @@ The project started with evolution (phases 1–4), switched to reinforcement lea
 | **P12b** | copy of P9 and the predictor trained together; the JEPA loss trains only the predictor | in training | |
 | **P12c** | joint loss: the JEPA loss also trains the network | next | |
 
+**Names in the notebooks:** they still use the older labels. The last number says which of a run's last 4 saved versions it is; 3 is the newest.
+
+| Notebook label | Name | File |
+|---|---|---|
+| `PPO 9 3` | P9 | `runs/p9_s0/final.pt`, player 3 (same weights as `full.pt`) |
+| `PPO 9 0`, `1`, `2` | P9, saved slightly earlier | `runs/p9_s0/final.pt`, players 0–2 |
+| `PPO 9 + P` | P12a | `runs/p12_wmf_s0/wm.pt` + `runs/p9_s0/full.pt` |
+| `PPO 8 3`, `PPO 7b 3`, ... | P8, P7b, ... | `runs/p8_s0/final.pt`, `runs/p7b_s0/final.pt`, ... |
+
 ## Quick start
 
 **In Colab**, open a notebook and run all cells:
@@ -30,7 +39,7 @@ from goevo.think import ThinkingPlayer
 from goevo.webview import watch_game
 
 PLAYERS["PPO 9 + P"] = ThinkingPlayer("runs/p12_wmf_s0/wm.pt")
-rec = watch_game(PLAYERS["PPO 9 + P"], PLAYERS["PPO 9 0"], rules_for("PPO 9 + P", "PPO 9 0"), np.random.default_rng(0))
+rec = watch_game(PLAYERS["PPO 9 + P"], PLAYERS["PPO 9 3"], rules_for("PPO 9 + P", "PPO 9 3"), np.random.default_rng(0))
 ```
 
 **Locally:**
