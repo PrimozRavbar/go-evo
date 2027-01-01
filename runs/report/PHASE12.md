@@ -152,7 +152,7 @@ python -m goevo.think --wm runs/p12_wm_s0/wm.pt --games 64
 | 4 | 100 | 0.72 ± 0.05 |
 | 6 | 30 | 0.78 ± 0.04 |
 
-Latent thinking now makes P9 stronger in every setting. The best of six settings is partly luck, so it was replayed on 100 new openings with both colours: **0.77 ± 0.03 (200 games)**. The gain is real.
+Latent thinking now makes P9 stronger in every setting. The best of six settings is partly luck, so it was replayed on 100 new openings with both colours: **0.77 ± 0.03 (200 games)**, and the same 0.77 with beta 100 ([`phase12_think_confirm.txt`](phase12_think_confirm.txt)). The gain is real.
 
 ### Joint training: PPO + world model, with thinking in the games (`goevo/joint.py`)
 The policy that plays is `softmax(policy logits + beta · (Q − mean Q))`, where Q comes from latent thinking and is zero for all but the candidate moves. Each iteration:

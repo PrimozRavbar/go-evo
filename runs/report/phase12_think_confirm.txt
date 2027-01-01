@@ -1,0 +1,2 @@
+latent moves=5 depth=6 beta=30.0: win rate vs itself without thinking 0.770 ± 0.030 (n=200), 22.2% of moves changed
+latent moves=5 depth=6 beta=100.0: win rate vs itself without thinking 0.770 ± 0.030 (n=200), 34.8% of moves changed
