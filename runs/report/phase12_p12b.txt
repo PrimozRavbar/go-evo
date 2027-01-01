@@ -1,3 +1,8 @@
 latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.609 ± 0.061 (n=64), 20.9% of moves changed
 latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.594 ± 0.061 (n=64), 20.9% of moves changed
 latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.578 ± 0.062 (n=64), 20.8% of moves changed
+
+after segment 2 (35 iterations) vs after segment 1 (19 iterations):
+latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg1/wm.pt beta=30.0 0.562 ± 0.062 (n=64), 22.7% of moves changed
+latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg1/wm.pt beta=30.0 0.562 ± 0.062 (n=64), 22.2% of moves changed
+latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg1/wm.pt beta=30.0 0.562 ± 0.062 (n=64), 22.2% of moves changed
