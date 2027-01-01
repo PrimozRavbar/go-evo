@@ -29,7 +29,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from .jepa import Predictor, target_variance
+from .jepa import EarlyLatent, EarlyPredictor, Predictor, target_variance
 from .engine import make_game
 from .match import CHINESE
 from .player import encode_planes
@@ -254,11 +254,25 @@ def evaluate(net, predictor, X, A, rng):
     return out
 
 
+SHAPE = ("blocks", "inner", "latent", "width", "norm")  # what defines the predictor, saved with it
+OLD = {"inner": 1, "latent": "last", "width": 32, "norm": True}  # files from before these existed
+
+
+def build(net_path, d):
+    """(frozen network, new predictor) for the predictor settings in ``d``."""
+    d = {**OLD, **d}
+    net = load_full(net_path).requires_grad_(False)
+    if d["latent"] == "last":
+        return net, Predictor(net.cfg, d["blocks"], d["inner"])
+    return EarlyLatent(net), EarlyPredictor(net.cfg, d["blocks"], d["inner"], d["width"], d["norm"])
+
+
 def load_worldmodel(path: str):
-    """Load ``wm.pt``: (frozen policy + value network it belongs to, predictor), both in eval mode."""
+    """Load ``wm.pt``: (frozen policy + value network it belongs to, predictor), both in eval mode.
+
+    With the early latent the network is wrapped in ``EarlyLatent`` (same outputs, other latent)."""
     d = torch.load(path, weights_only=False)
-    net = load_full(d["net"]).requires_grad_(False)
-    pred = Predictor(net.cfg, d["blocks"], d.get("inner", 1))
+    net, pred = build(d["net"], d)
     pred.load_state_dict(d["predictor"])
     return net, pred.eval()
 
@@ -279,6 +293,12 @@ def main(argv=None):
     ap.add_argument("--unroll", type=int, default=4, help="imagined moves in a row during training")
     ap.add_argument("--blocks", type=int, default=2, help="residual blocks of the predictor")
     ap.add_argument("--inner", type=int, default=1, help="rounds through the predictor's blocks per move")
+    ap.add_argument("--latent", choices=["last", "first"], default="last",
+                    help="what is predicted: the features the heads read, or the output of the first conv")
+    ap.add_argument("--width", type=int, default=32, help="with --latent first: channels of the predictor")
+    ap.add_argument("--no-norm", dest="norm", action="store_false", help="with --latent first: no normalisation")
+    ap.add_argument("--feature-coef", type=float, default=0.3,
+                    help="with --latent first: weight of the error in the last-layer features")
     ap.add_argument("--candidates", type=int, default=0,
                     help="train on real lines for this many candidate moves per position (0 = the played moves)")
     ap.add_argument("--branch-share", type=float, default=0.25, help="share of positions with candidate lines")
@@ -300,17 +320,19 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     os.makedirs(a.out, exist_ok=True)
-    net = load_full(a.net).requires_grad_(False)
+    shape = {k: getattr(a, k) for k in SHAPE}
     gc = replace(CHINESE, forbid_own_eye_fill=True, max_moves=a.max_moves).resolved()  # P9 rules
     torch.manual_seed(a.seed)
-    predictor = Predictor(net.cfg, a.blocks, a.inner)
+    net, predictor = build(a.net, shape)
+    features = net.features if a.latent == "first" else None
+    readout = net.net if a.latent == "first" else net  # its heads read last-layer features
     opt = torch.optim.Adam(predictor.parameters(), lr=a.lr)
     rng = np.random.default_rng(a.seed)
     it, elapsed, state_path, hist_path = 0, 0.0, f"{a.out}/state.pt", f"{a.out}/history.jsonl"
     if a.resume and os.path.exists(state_path):
         st = torch.load(state_path, weights_only=False)
-        assert (st["net"], st["blocks"], st.get("inner", 1)) == (a.net, a.blocks, a.inner), \
-            "--net / --blocks / --inner differ from the saved run"
+        assert {**OLD, **{k: v for k, v in st.items() if k in SHAPE}} == shape and st["net"] == a.net, \
+            "--net or the predictor settings differ from the saved run"
         predictor.load_state_dict(st["predictor"])
         opt.load_state_dict(st["opt"])
         opt.param_groups[0]["lr"] = a.lr
@@ -324,7 +346,7 @@ def main(argv=None):
     else:
         if a.init:
             d = torch.load(a.init, weights_only=False)
-            assert (d["net"], d["blocks"]) == (a.net, a.blocks), "--net / --blocks differ from --init"
+            assert d["net"] == a.net, "--net differs from --init"
             predictor.load_state_dict(d["predictor"])
         with open(f"{a.out}/config.json", "w") as f:
             json.dump({"args": vars(a)}, f, indent=1)
@@ -346,7 +368,7 @@ def main(argv=None):
     buf = []
 
     def save():
-        d = {"net": a.net, "blocks": a.blocks, "inner": a.inner, "predictor": predictor.state_dict(), "it": it, "elapsed": elapsed}
+        d = {"net": a.net, **shape, "predictor": predictor.state_dict(), "it": it, "elapsed": elapsed}
         torch.save(d, f"{a.out}/wm.pt")
         torch.save({**d, "opt": opt.state_dict(), "rng": rng.bit_generator.state}, state_path + ".tmp")
         os.replace(state_path + ".tmp", state_path)
@@ -365,10 +387,17 @@ def main(argv=None):
             X, A = sample_branches(buf, a.batch // M, rng) if M else sample_sequences(buf, a.batch, a.unroll, rng)
             Z = encode_all(net, X)
             pred = unroll(predictor, Z[:, 0], torch.from_numpy(A))
-            latent = latent_loss(pred, Z[:, 1:])
-            kl, vl = head_loss(net, pred, Z[:, 1:], X[:, 1:]) if a.policy_coef or a.value_coef else (torch.zeros(()),) * 2
-            loss = latent + a.policy_coef * kl + a.value_coef * vl
-            dz, dv = difference_losses(net, pred, Z[:, 1:], M) if M else (torch.zeros(()),) * 2
+            target = Z[:, 1:]
+            loss = latent = latent_loss(pred, target)
+            if features:  # from here on everything is measured after the rest of the frozen trunk
+                shp = pred.shape[:2] + (-1,) + pred.shape[3:]
+                with torch.no_grad():
+                    target = features(target.flatten(0, 1)).reshape(shp)
+                pred = features(pred.flatten(0, 1)).reshape(shp)
+                loss = loss + a.feature_coef * latent_loss(pred, target)
+            kl, vl = head_loss(readout, pred, target, X[:, 1:]) if a.policy_coef or a.value_coef else (torch.zeros(()),) * 2
+            loss = loss + a.policy_coef * kl + a.value_coef * vl
+            dz, dv = difference_losses(readout, pred, target, M) if M else (torch.zeros(()),) * 2
             loss = loss + a.latent_diff_coef * dz + a.value_diff_coef * dv
             opt.zero_grad()
             loss.backward()

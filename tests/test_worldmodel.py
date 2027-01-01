@@ -5,7 +5,7 @@ import numpy as np
 import torch
 
 from goevo import NativeGo
-from goevo.jepa import Predictor
+from goevo.jepa import EarlyLatent, EarlyPredictor, Predictor
 from goevo.ppo import load_full, save_full
 from goevo.worldmodel import (encode_all, _branch_game, between, difference_losses, evaluate,
                               evaluate_branches, full_game, head_loss, latent_loss, load_worldmodel, main,
@@ -80,6 +80,13 @@ def test_training_script_resumes_and_keeps_the_policy_frozen(tmp_path):
     row = json.loads(open(tmp_path / "b/history.jsonl").readlines()[-1])
     assert row["dz"] > 0 and row["dv"] > 0 and len(row["branches"]["corr"]) == 2
     assert load_worldmodel(str(tmp_path / "b/wm.pt"))[1].inner == 2
+    early = args + ["--out", str(tmp_path / "e"), "--candidates", "3", "--branch-share", "1", "--latent", "first",
+                    "--no-norm", "--width", "12", "--policy-coef", "0.1"]
+    main(early + ["--max-iters", "1"])
+    main(early + ["--max-iters", "2"])
+    enet, epred = load_worldmodel(str(tmp_path / "e/wm.pt"))
+    assert isinstance(enet, EarlyLatent) and epred.out.weight.shape[1] == 12
+    assert torch.equal(params(enet.net), before)
     net2, pred = load_worldmodel(str(tmp_path / "w/wm.pt"))
     assert torch.equal(params(net2), before) and sum(p.numel() for p in pred.parameters()) > 0
 
@@ -118,3 +125,19 @@ def test_difference_losses():
     ev = evaluate_branches(m, lambda z, a: Z[:, next(steps) + 1], X, A, 3)
     np.testing.assert_allclose(ev["corr"], 1, atol=1e-5)
     assert ev["same_best"] == [1, 1]
+
+
+def test_early_latent_is_the_same_network():
+    m = make_model().requires_grad_(False)
+    e = EarlyLatent(m)
+    X, A = sample_sequences(games(m), 6, 2, np.random.default_rng(0))
+    x = torch.from_numpy(X[:, 0].astype(np.float32))
+    for got, want in zip(e.heads(e.encode(x)), m(x)):
+        assert torch.equal(got, want)
+    assert torch.equal(e.features(e.encode(x)), m.encode(x))
+    for norm in (True, False):
+        p = EarlyPredictor(m.cfg, 1, 2, 12, norm)
+        out = unroll(p, e.encode(x), torch.from_numpy(A))
+        assert out.shape == encode_all(e, X)[:, 1:].shape
+        e.heads(out.flatten(0, 1))[1].sum().backward()
+        assert all(q.grad is not None for q in p.parameters()) and all(q.grad is None for q in m.parameters())

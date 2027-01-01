@@ -55,6 +55,70 @@ class Predictor(nn.Module):
         return self.act(self.norm(h))
 
 
+class PlainBlock(nn.Module):
+    """Residual block without normalisation: every point depends only on its neighbourhood."""
+
+    def __init__(self, C):
+        super().__init__()
+        self.c1, self.c2 = nn.Conv2d(C, C, 3, padding=1), nn.Conv2d(C, C, 3, padding=1)
+        with torch.no_grad():
+            self.c2.weight.mul_(0.1)  # near-identity start, like P9's blocks
+
+    def forward(self, x):
+        return x + self.c2(torch.relu(self.c1(torch.relu(x))))
+
+
+class EarlyPredictor(nn.Module):
+    """Predictor for the latent after the encoder's *first* conv (``EarlyLatent``).
+
+    That latent is a linear picture of the board, so the output is a linear map of (z, move) plus a
+    correction from ``blocks`` residual blocks of ``width`` channels, run ``inner`` times."""
+
+    def __init__(self, cfg: NetConfig, blocks=2, inner=1, width=32, norm=True):
+        super().__init__()
+        C = cfg.channels
+        self.inner, self.act = inner, torch.tanh if norm else torch.relu
+        self.stem = nn.Conv2d(C + 2, width, 3, padding=1)
+        self.blocks = nn.ModuleList([ResBlock(width, nn.Tanh()) if norm else PlainBlock(width) for _ in range(blocks)])
+        self.norm = nn.GroupNorm(1, width) if norm else nn.Identity()
+        self.out = nn.Conv2d(width, C, 1)
+        self.skip = nn.Conv2d(C + 2, C, 3, padding=1)
+
+    def forward(self, z, actions):
+        x = torch.cat([z, action_planes(actions, z.shape[-1])], 1)
+        h = self.stem(x)
+        for _ in range(self.inner):
+            for b in self.blocks:
+                h = b(h)
+        return self.skip(x) + self.out(self.act(self.norm(h)))
+
+
+class EarlyLatent(nn.Module):
+    """The same network with its latent moved to the output of the first conv.
+
+    ``encode`` is only that conv; ``heads`` first runs the rest of the trunk (``features``)."""
+
+    def __init__(self, net):
+        super().__init__()
+        self.net, self.cfg = net, net.cfg
+        self.genome, self.value_head = net.genome, net.value_head
+
+    def encode(self, x):
+        return self.net.pi.stem(x)
+
+    def features(self, h):
+        r = self.net.pi
+        for b in r.blocks:
+            h = b(h)
+        return r.act(r.norm(h))
+
+    def heads(self, h):
+        return self.net.heads(self.features(h))
+
+    def forward(self, x):
+        return self.net(x)
+
+
 def target_variance(target: torch.Tensor) -> torch.Tensor:
     """Per-channel variance over positions and points, averaged over channels."""
     return target.var((0, 2, 3), unbiased=False).mean().clamp_min(1e-6)

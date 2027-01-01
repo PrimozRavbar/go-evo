@@ -85,6 +85,21 @@ python -m goevo.worldmodel --out work/p12_wmc_s0 --init runs/p12_wmh_s0/wm.pt --
 
 Neither size nor the missing board makes a clear difference in this time. A guess: `z` is the output of P9's *last* layer, so the predictor has to imitate all of P9's layers at once.
 
+### Early latent (`--latent first`)
+The latent is P9's *first* conv output instead of its last features, and P9's own frozen layers compute the rest from the predicted latent. A move's effect is mostly local there. The predictor is recurrent and trained as before; the other losses are measured after P9's remaining layers.
+
+Pilot, one move ahead, 30 min on one core per variant, 58k weights, tested on 400 other positions:
+
+| Latent after | error in last features | error in differences | corr | same top move |
+|---|---|---|---|---|
+| **first conv** | **0.024** | **0.32** | 0.66 | **76%** |
+| block 1 | 0.037 | 0.33 | 0.69 | 66% |
+| block 2 | 0.051 | 0.34 | 0.66 | 59% |
+| block 4 | 0.096 | 0.42 | 0.62 | 52% |
+| last layer (first pilot, 48k-490k weights) | 0.15-0.17 | 0.54-0.56 | 0.56-0.58 | not measured |
+
+All four early variants were still improving at the end.
+
 ### Latent thinking with P9 frozen (`goevo/think.py`, no training)
 For each of P9's 5 best moves: imagine a line of 4 moves (P9's own best move at every imagined position), let P9's value head rate the end, and play the move with the highest `log policy + beta · value`. `--beta 0` is exactly P9.
 ```bash
