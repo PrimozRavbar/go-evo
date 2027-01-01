@@ -10,7 +10,7 @@ The project started with evolution (phases 1–4), switched to reinforcement lea
 |---|---|---|---|
 | **P9** | PPO self-play network, 280 h of training, no look-ahead | beats the final players of phases 6b–8 in 81–94% of games | `runs/p9_s0` |
 | **P12a** | P9 (frozen) + predictor, thinks before each move | **beats P9 in 77% of 200 games** | `runs/p12_wmf_s0` |
-| **P12b** | copy of P9 and the predictor trained together; the JEPA loss trains only the predictor | in training; beats P12a in 59% of 192 games after 1.8 h | |
+| **P12b** | copy of P9 and the predictor trained together; the JEPA loss trains only the predictor | 7 h of training; the final matches against P12a and P9 are running | `runs/p12b_s0` |
 | **P12c** | joint loss: the JEPA loss also trains the network | next | |
 
 **Names in the notebooks:** they still use the older labels. The last number says which of a run's last 4 saved versions it is; 3 is the newest.

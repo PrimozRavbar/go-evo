@@ -5,7 +5,7 @@
 |---|---|---|---|
 | **P9** | the original, no thinking | `runs/p9_s0` | done |
 | **P12a** | P9 + predictor, P9 frozen, with thinking | `runs/p12_wmf_s0` | done, wins 77% against P9 |
-| **P12b** | copy of P9 and predictor trained together; the JEPA loss trains only the predictor | `work/p12_joint_s0` | training |
+| **P12b** | copy of P9 and predictor trained together; the JEPA loss trains only the predictor | `runs/p12b_s0` | done |
 | **P12c** | joint loss: the JEPA loss also trains the network; latent after block 2 | | next |
 
 * **Network:** the policy/value net (P9 or its trained copy). **Predictor:** the recurrent net that imagines the next latent (`P` in formulas). **Thinking:** imagining moves with the predictor before choosing one.
@@ -169,7 +169,7 @@ The policy that plays is `softmax(policy logits + beta · (Q − mean Q))`, wher
 2. **PPO** on the policy network, the value head and beta. Q is stored with the move and treated as part of the observation: no gradient goes through the imagination, so PPO is exact and costs no more than before.
 3. **World-model steps** for the predictor on fresh real lines of the updated network, so it follows the network's changes. Its loss does not change the policy network.
 
-**P12b so far:** after the first segment (1.8 h, 19 iterations, 1,216 games) it wins **114 of 192 games against P12a (0.59 ± 0.04)**, both thinking with depth 6 and beta 30 ([`phase12_p12b.txt`](phase12_p12b.txt)). Beta rose from 30 to 33.6 in training. The training numbers (win rate against older versions, predictor loss) did not show the gain. After the second segment (3.5 h, 35 iterations) it wins 108 of 192 against the version after the first (0.56 ± 0.04, one-sided p = 0.05): probably better, not certain. After the third (5.25 h, 50 iterations) it wins 122 of 192 against the version after the second (0.64 ± 0.03, p = 0.0001). Training continues; after each segment the new version plays 192 games against the previous one.
+**P12b results:** after the first segment (1.8 h, 19 iterations, 1,216 games) it wins **114 of 192 games against P12a (0.59 ± 0.04)**, both thinking with depth 6 and beta 30 ([`phase12_p12b.txt`](phase12_p12b.txt)). Beta rose from 30 to 33.6 in training. The training numbers (win rate against older versions, predictor loss) did not show the gain. After the second segment (3.5 h, 35 iterations) it wins 108 of 192 against the version after the first (0.56 ± 0.04, one-sided p = 0.05): probably better, not certain. After the third (5.25 h, 50 iterations) it wins 122 of 192 against the version after the second (0.64 ± 0.03, p = 0.0001). After the fourth (7.1 h, 66 iterations) there is no further gain: 92 of 192 (0.48 ± 0.04). Training was stopped there; that last version is the final P12b (`runs/p12b_s0`).
 
 **P12c, the joint loss (`--jepa-coef` λ > 0):** steps 2 and 3 become one loss in every PPO minibatch, `L = L_PPO + λ · L_JEPA`. `L_JEPA` then trains the predictor *and* P9's layers before the latent, so the latent can become easier to predict. Targets come from an EMA copy of the network. This needs a latent with several layers before it: `goevo.worldmodel --latent block2` trains a predictor for the output of block 2. Watch `jepa_var` (variance of the latent) for collapse.
 
