@@ -18,3 +18,24 @@ after segment 4 (66 iterations) vs after segment 3 (50 iterations):
 latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg3/wm.pt beta=30.0 0.484 ± 0.062 (n=64), 19.4% of moves changed
 latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg3/wm.pt beta=30.0 0.484 ± 0.062 (n=64), 19.6% of moves changed
 latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg3/wm.pt beta=30.0 0.469 ± 0.062 (n=64), 19.5% of moves changed
+
+
+final P12b, replayed with separate openings (the number after each name is the first seed):
+P12b-P9 2000 (200 games in one run): latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.840 ± 0.026 (n=200), 19.1% of moves changed
+P12b-P9 repeat of seed 901: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.625 ± 0.061 (n=64), 20.4% of moves changed
+P12b-P12a 2000: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.540 ± 0.070 (n=50), 20.6% of moves changed
+P12b-P12a 2025: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.560 ± 0.070 (n=50), 21.5% of moves changed
+P12b-P12a 2050: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.660 ± 0.067 (n=50), 21.6% of moves changed
+P12b-P12a 2075: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt beta=30.0 0.620 ± 0.069 (n=50), 21.0% of moves changed
+P12a-P9 2000: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.720 ± 0.063 (n=50), 20.8% of moves changed
+P12a-P9 2025: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.740 ± 0.062 (n=50), 20.5% of moves changed
+P12a-P9 2050: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.780 ± 0.059 (n=50), 20.1% of moves changed
+P12a-P9 2075: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.780 ± 0.059 (n=50), 20.9% of moves changed
+P12b-seg3 3000: latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg3/wm.pt beta=30.0 0.680 ± 0.066 (n=50), 18.1% of moves changed
+P12b-seg3 3025: latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg3/wm.pt beta=30.0 0.500 ± 0.071 (n=50), 19.9% of moves changed
+P12b-seg3 3050: latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg3/wm.pt beta=30.0 0.520 ± 0.071 (n=50), 20.2% of moves changed
+P12b-seg3 3075: latent moves=5 depth=6 beta=30.0: win rate vs work/p12b_seg3/wm.pt beta=30.0 0.580 ± 0.070 (n=50), 21.4% of moves changed
+P12b-P9 4000: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.800 ± 0.057 (n=50), 18.2% of moves changed
+P12b-P9 4025: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.760 ± 0.060 (n=50), 19.2% of moves changed
+P12b-P9 4050: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.600 ± 0.069 (n=50), 20.2% of moves changed
+P12b-P9 4075: latent moves=5 depth=6 beta=30.0: win rate vs runs/p12_wmf_s0/wm.pt without thinking 0.660 ± 0.067 (n=50), 19.1% of moves changed

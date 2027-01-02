@@ -180,7 +180,20 @@ The policy that plays is `softmax(policy logits + beta · (Q − mean Q))`, wher
 | segment 3 (5.25 h) | segment 2 | 0.64 ± 0.06 | 0.02 |
 | segment 4 (7.1 h) | segment 3 | 0.48 ± 0.06 | 0.64 |
 
-The version after segment 4 is the final P12b (`runs/p12b_s0`). Its matches against P9 and P12a are being replayed with 200 different games each. The P12a result (0.77 in 200 games) is not affected: it was one run with 100 different openings.
+The version after segment 4 is the final P12b (`runs/p12b_s0`). Its matches were replayed with seeds far enough apart that all games are different:
+
+| match | openings (seeds) | wins |
+|---|---|---|
+| P12b vs P12a | 2000–2099 | **0.595 ± 0.035** (200 games, one-sided p 0.004) |
+| P12b vs its segment 3 version | 3000–3099 | 0.570 ± 0.035 (200 games, one-sided p 0.02) |
+| P12b vs P9 | 2000–2099 | 0.840 ± 0.026 (200 games) |
+| P12b vs P9 | 4000–4099 | 0.705 ± 0.032 (200 games) |
+| P12b vs P9, both sets | | **0.773 ± 0.021** (400 games) |
+| P12a vs P9 | 1000–1099 | 0.770 ± 0.030 (200 games) |
+| P12a vs P9 | 2000–2099 | 0.755 ± 0.030 (200 games) |
+| P12a vs P9, both sets | | **0.763 ± 0.021** (400 games) |
+
+So P12b beats P12a directly, by a modest margin, but does not beat P9 more often than P12a does. Results against P9 differ between opening sets by more than the stated errors suggest (0.84 and 0.71; also 0.625 on the 32 openings from seed 901, which repeated exactly). The errors count every game as independent, although each opening is played twice, so they may be too small.
 
 **P12c, the joint loss (`--jepa-coef` λ > 0):** steps 2 and 3 become one loss in every PPO minibatch, `L = L_PPO + λ · L_JEPA`. `L_JEPA` then trains the predictor *and* P9's layers before the latent, so the latent can become easier to predict. Targets come from an EMA copy of the network. This needs a latent with several layers before it: `goevo.worldmodel --latent block2` trains a predictor for the output of block 2. Watch `jepa_var` (variance of the latent) for collapse.
 
