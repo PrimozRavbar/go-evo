@@ -153,7 +153,8 @@ def main(argv=None):
     ap.add_argument("--wm", required=True)
     ap.add_argument("--games", type=int, default=64)
     ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=0,
+                    help="openings are seed, seed+1, ... (games/2 of them): matches to be pooled need seeds at least that far apart")
     ap.add_argument("--opening", type=int, default=12, help="sampled P9 moves before the match starts")
     ap.add_argument("--moves", type=int, default=5, help="candidate moves")
     ap.add_argument("--depth", type=int, default=4, help="imagined moves per line")
